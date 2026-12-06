@@ -9,7 +9,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chartjs-plugin-datalabels/2.2.0/chartjs-plugin-datalabels.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 <style>
   :root{
     --bg-0:#EEF2F8;
@@ -1556,7 +1556,12 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
   <div class="error-box" id="errorBox"></div>
 
 <script>
-  const KN_LIVE = false; // versão de aprovação isolada; conexão corporativa será habilitada após validação de acesso
+  // Homologação: somente a sessão autorizada lê o Google Sheets.
+  let KN_CONFIG = null;
+  try{const v=JSON.parse(sessionStorage.getItem('studio26-read-config-v1')||'null');if(v&&/^[A-Za-z0-9_-]{20,}$/.test(v.sheet)&&/^[A-Za-z0-9._-]+\.apps\.googleusercontent\.com$/.test(v.client))KN_CONFIG=v;}catch(_){}
+  const KN_LIVE = !!KN_CONFIG;
+  let knToken='',knTokenExpiry=0,knSheetRows=new Map(),knSheetFetched=0,knSheetPending=null;
+  const KN_READ_KEYS=new Set(['base1','base2','totalGeralManual','d1_analise','d1_bipagens','d1_headcount','d1_query_ajuste']);
   const KN_TEST_ROWS = new Map();
   const KN_FILE_META = {base1:null,base2:null};
   // ---------- clock ----------
@@ -1587,138 +1592,134 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
   // tabela do Supabase. Ao subir um arquivo novo, o registro anterior é
   // SUBSTITUÍDO (upsert pela chave 'base1'/'base2'). Qualquer PC que abrir
   // este arquivo .html carrega os dados mais recentes automaticamente.
-  const SUPABASE_URL = '';
-  const SUPABASE_ANON_KEY = '';
-  const supabaseReal = KN_LIVE && window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : {storage:{from:()=>({download:async()=>({data:null,error:{message:"Biblioteca indisponível"}}),remove:async()=>({data:null,error:{message:"Biblioteca indisponível"}})})}};
-  const SUPABASE_TABLE = 'painel_dados';
-
-  // ---------- reserva local (quando o banco online estiver bloqueado/fora) ----------
-  // Tudo que é salvo vai também pra este computador (IndexedDB). Se o Supabase
-  // responder erro (ex.: limite do plano gratuito), o painel lê e grava só aqui.
-  const LocalDB = (() => {
-    let dbp = null;
-    const open = () => dbp || (dbp = new Promise((res, rej) => {
-      const r = indexedDB.open('ps_dashbord_local', 1);
-      r.onupgradeneeded = () => r.result.createObjectStore('painel_dados', { keyPath: 'chave' });
-      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
-    }));
-    const tx = async (mode, fn) => { const db = await open(); return new Promise((res, rej) => { const t = db.transaction('painel_dados', mode); const st = t.objectStore('painel_dados'); const out = fn(st); t.oncomplete = () => res(out && out.result); t.onerror = () => rej(t.error); }); };
-    return {
-      get: async k => { try{ return await tx('readonly', st => st.get(k)) || null; }catch(_){ return null; } },
-      put: async row => { try{ const old = await LocalDB.get(row.chave) || {}; await tx('readwrite', st => st.put(Object.assign({}, old, row))); return true; }catch(_){ return false; } }
-    };
-  })();
-  // link /exec do Apps Script da planilha "Banco Painel Operacional"
-  const BANCO_SHEETS_URL_PADRAO = ''; // mesmo banco do mega2026
-  function bancoSheetsUrl(){
-    let u = ''; try{ u = localStorage.getItem('bancoSheetsUrl') || ''; }catch(_){}
-    return (u || BANCO_SHEETS_URL_PADRAO).trim();
+  const SUPABASE_TABLE='painel_dados';
+  let bancoOnlineOk=false;
+  function bancoErroMsg(e){return String(e?.message||e||'Sem conexão').slice(0,140);}
+  function knReadStatus(message,ok){
+    bancoOnlineOk=!!ok;
+    const el=document.getElementById('knModeLabel'),btn=document.getElementById('knModeBtn');
+    if(el)el.textContent=message;
+    if(btn)btn.textContent=knToken?'Desconectar':KN_LIVE?'Autorizar Google':'Conectar planilha';
   }
-  let bancoOnlineOk = true, bancoOnlineRetry = 0;
   function avisoBancoLocal(motivo){
-    bancoOnlineOk = false; bancoOnlineRetry = Date.now() + 60*1000; // tenta o online de novo em 1 min
-    let el = document.getElementById('avisoBancoLocal');
-    if(!el){
-      el = document.createElement('div'); el.id = 'avisoBancoLocal';
-      el.style.cssText = 'position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:9999;max-width:min(760px,calc(100vw - 32px));background:#FFFBEB;border:1px solid #F59E0B;color:#7C2D12;border-radius:10px;padding:9px 14px;font:600 12.5px/1.4 system-ui,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.12);';
-      document.body.appendChild(el);
-    }
-    if(!bancoSheetsUrl()){
-      el.innerHTML = '⚠️ Banco (planilha) ainda não ligado — salvando só neste computador. <input id="bancoUrlIn" placeholder="cole o link /exec do Banco Painel Operacional" style="margin:6px 0 0;width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #F59E0B;border-radius:6px;font:inherit;font-weight:500;">';
-      const inp = el.querySelector('#bancoUrlIn');
-      inp.addEventListener('change', () => { const v = inp.value.trim(); if(!/script\.google\.com\/.*\/exec/.test(v)){ inp.style.borderColor = '#DC2626'; return; } try{ localStorage.setItem('bancoSheetsUrl', v); }catch(_){} location.reload(); });
-      return;
-    }
-    el.textContent = '⚠️ Banco (planilha) fora do ar (' + motivo + '). O painel está salvando e lendo só NESTE computador até ele voltar.';
+    knReadStatus('HOMOLOGAÇÃO · '+motivo,false);
+    let el=document.getElementById('avisoBancoLocal');
+    if(!el){el=document.createElement('div');el.id='avisoBancoLocal';el.style.cssText='position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:9999;max-width:min(760px,94vw);background:#fffbeb;border:1px solid #f59e0b;color:#78350f;border-radius:9px;padding:10px 14px;font:600 13px system-ui';document.body.appendChild(el);}
+    el.textContent='Leitura não atualizada: '+motivo+'. Não use os dados como reporte oficial.';
   }
-  function bancoErroMsg(e){ const m = String((e && (e.message || e.msg)) || e || ''); return /Failed to fetch|NetworkError/i.test(m) ? 'sem conexão' : (m.slice(0, 80) || 'sem conexão'); }
-
-  // imita o "supabaseClient.from(tabela)" usado no painel, com reserva local
-  function tabelaComReserva(){
-    const q = { op:'select', cols:'*', eq:null, inList:null, single:false, row:null };
-    const api = {
-      select(c){ q.cols = c || '*'; return api; },
-      eq(k, v){ q.eq = v; return api; },
-      in(k, v){ q.inList = v; return api; },
-      limit(){ return api; },
-      maybeSingle(){ q.single = true; return api; },
-      upsert(row){ q.op = 'upsert'; q.row = row; return api; },
-      delete(){ q.op = 'delete'; return api; },
-      then(ok, fail){ return run().then(ok, fail); }
-    };
-    async function remoto(){
-      // banco = planilha "Banco Painel Operacional" (Apps Script)
-      if(!bancoSheetsUrl()) throw new Error('link do banco (planilha) não configurado');
-      const url = bancoSheetsUrl();
-      const post = async corpo => {
-        const r = await fetch(url, { method:'POST', headers:{ 'Content-Type':'text/plain;charset=utf-8' }, body: JSON.stringify(corpo), redirect:'follow' });
-        const j = await r.json(); if(j.erro) return { data:null, error:{ message:j.erro } }; return { data:null, error:null };
-      };
-      const get = async params => {
-        const r = await fetch(url + (url.includes('?') ? '&' : '?') + new URLSearchParams(Object.assign({ _: Date.now() }, params)).toString(), { redirect:'follow', cache:'no-store' });
-        const t = await r.text();
-        if(/^\s*</.test(t)) throw new Error('o link do banco abriu uma página em vez dos dados');
-        return JSON.parse(t);
-      };
-      if(q.op === 'upsert') return post({ acao:'set', chave:q.row.chave, filename:q.row.filename === undefined ? null : q.row.filename, conteudo:q.row.conteudo, atualizado_em:q.row.atualizado_em });
-      if(q.op === 'delete') return post({ acao:'del', chaves: q.inList || [q.eq] });
-      const keys = q.inList || (q.eq !== null ? [q.eq] : []);
-      const comConteudo = /conteudo|\*/.test(q.cols);
-      let linhas;
-      if(comConteudo){
-        const j = keys.length === 1 ? await get({ acao:'get', chave:keys[0] }) : await get({ acao:'getmany', chaves:keys.join(',') });
-        if(j.erro) return { data:null, error:{ message:j.erro } };
-        linhas = j.linhas || (j.linha ? [j.linha] : []);
-      } else {
-        const j = await get({ acao:'stamps', chaves:keys.join(',') });
-        if(j.erro) return { data:null, error:{ message:j.erro } };
-        linhas = j.linhas || [];
+  const knDecode=v=>v==null||v===''?null:(String(v).startsWith('~')?String(v).slice(1):String(v));
+  function knColumn(n){let s='';for(;n>0;n=Math.floor((n-1)/26))s=String.fromCharCode(65+(n-1)%26)+s;return s;}
+  function knMetas(values){
+    const rows=new Map();
+    for(const [i,v] of (values||[]).entries()){
+      const key=String(v[0]||'');if(!KN_READ_KEYS.has(key))continue;
+      const parts=Number(v[3])||0;
+      if(!Number.isInteger(parts)||parts<0||parts>2000||rows.has(key))throw Error('Estrutura da planilha incompatível');
+      rows.set(key,{chave:key,filename:knDecode(v[1]),atualizado_em:knDecode(v[2]),parts,row:i+2});
+    }
+    return rows;
+  }
+  const knMetaSignature=m=>JSON.stringify([...m.values()].map(v=>[v.chave,v.filename,v.atualizado_em,v.parts,v.row]));
+  async function knGoogleGet(path,params){
+    if(!knToken||Date.now()>=knTokenExpiry){knToken='';throw Error('Autorize a conta Google para continuar');}
+    const url=new URL('https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(KN_CONFIG.sheet)+path);
+    if(params)for(const [k,v] of params)url.searchParams.append(k,v);
+    const response=await fetch(url.href,{method:'GET',headers:{Authorization:'Bearer '+knToken,Accept:'application/json'},cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});
+    if(response.status===401){knToken='';throw Error('Sessão Google expirada; autorize novamente');}
+    if(response.status===403)throw Error('Sem permissão na planilha ou API Sheets não habilitada');
+    if(!response.ok)throw Error('Google Sheets: HTTP '+response.status);
+    return response.json();
+  }
+  async function knSheetsSnapshot(){
+    if(!knToken||Date.now()>=knTokenExpiry){knToken='';throw Error('Autorize a conta Google para continuar');}
+    if(knSheetFetched&&Date.now()-knSheetFetched<30000)return knSheetRows;
+    if(knSheetPending)return knSheetPending;
+    knSheetPending=(async()=>{
+      const metaPath='/values/'+encodeURIComponent('dados!A2:D');
+      const metas=knMetas((await knGoogleGet(metaPath,[['valueRenderOption','UNFORMATTED_VALUE']])).values);
+      if(!metas.has('base1')||!metas.has('base2'))throw Error('Banco incompatível: base1 e base2 são obrigatórias');
+      const next=new Map(),changes=[];
+      for(const m of metas.values()){
+        const old=knSheetRows.get(m.chave);
+        if(old&&old.atualizado_em===m.atualizado_em&&old.filename===m.filename&&old.parts===m.parts&&m.atualizado_em){next.set(m.chave,{...old,...m});}
+        else if(!m.parts){next.set(m.chave,{...m,conteudo:null});}
+        else changes.push(m);
       }
-      return { data: q.single ? (linhas[0] || null) : linhas, error:null };
-    }
-    async function local(){
-      if(q.op === 'delete'){ for(const k of (q.inList || [q.eq])) await LocalDB.put({ chave:k, conteudo:null, filename:null }); return { data:null, error:null }; }
-      if(q.op === 'upsert'){ const ok = await LocalDB.put(q.row); return { data:null, error: ok ? null : { message:'não consegui salvar neste computador' } }; }
-      const keys = q.inList || (q.eq !== null ? [q.eq] : []);
-      const rows = (await Promise.all(keys.map(k => LocalDB.get(k)))).filter(Boolean);
-      return { data: q.single ? (rows[0] || null) : rows, error: null };
-    }
+      if(changes.length){
+        const p=[['valueRenderOption','UNFORMATTED_VALUE']];
+        for(const m of changes)p.push(['ranges','dados!A'+m.row+':'+knColumn(4+m.parts)+m.row]);
+        const res=await knGoogleGet('/values:batchGet',p);
+        if(!Array.isArray(res.valueRanges)||res.valueRanges.length!==changes.length)throw Error('Resposta incompleta da planilha');
+        changes.forEach((m,i)=>{
+          const v=res.valueRanges[i]?.values?.[0]||[];
+          if(String(v[0])!==m.chave||knDecode(v[1])!==m.filename||knDecode(v[2])!==m.atualizado_em||Number(v[3])!==m.parts)throw Error('Base em atualização; tente novamente');
+          if(v.length<4+m.parts)throw Error('Conteúdo incompleto: '+m.chave);
+          next.set(m.chave,{...m,conteudo:v.slice(4,4+m.parts).map(x=>knDecode(x)||'').join('')});
+        });
+        const check=knMetas((await knGoogleGet(metaPath,[['valueRenderOption','UNFORMATTED_VALUE']])).values);
+        if(knMetaSignature(check)!==knMetaSignature(metas))throw Error('Base em atualização; tente novamente');
+      }
+      if(!next.get('base1')?.conteudo?.startsWith('gz1:')||!next.get('base2')?.conteudo)throw Error('Bases ausentes ou formato legado não suportado na homologação');
+      knSheetRows=next;knSheetFetched=Date.now();
+      document.getElementById('avisoBancoLocal')?.remove();
+      knReadStatus('HOMOLOGAÇÃO · Google Sheets conectado · somente leitura',true);
+      return next;
+    })();
+    try{return await knSheetPending;}finally{knSheetPending=null;}
+  }
+  function tabelaComReserva(){
+    const q={op:'select',cols:'*',eq:null,inList:null,single:false,row:null};
+    const api={
+      select(c){q.cols=c||'*';return api;},eq(k,v){q.eq=v;return api;},in(k,v){q.inList=v;return api;},
+      limit(){return api;},maybeSingle(){q.single=true;return api;},
+      upsert(row){q.op='upsert';q.row=row;return api;},delete(){q.op='delete';return api;},
+      then(ok,fail){return run().then(ok,fail);}
+    };
     async function run(){
+      const keys=q.inList||(q.eq!==null?[q.eq]:[]);
       if(!KN_LIVE){
-        if(q.op==='upsert'){KN_TEST_ROWS.set(q.row.chave,Object.assign({},q.row));return {data:null,error:null};}
-        if(q.op==='delete'){for(const k of (q.inList||[q.eq])) KN_TEST_ROWS.delete(k);return {data:null,error:null};}
-        const rows=(q.inList||(q.eq!==null?[q.eq]:[])).map(k=>KN_TEST_ROWS.get(k)).filter(Boolean);
+        if(q.op==='upsert'){KN_TEST_ROWS.set(q.row.chave,{...q.row});return {data:null,error:null};}
+        if(q.op==='delete'){for(const k of keys)KN_TEST_ROWS.delete(k);return {data:null,error:null};}
+        const rows=keys.map(k=>KN_TEST_ROWS.get(k)).filter(Boolean);
         return {data:q.single?(rows[0]||null):rows,error:null};
       }
-      if(q.op !== 'select') return {data:null,error:{message:"Ambiente de teste: banco compartilhado somente leitura"}};
-      if(q.op === 'upsert') await LocalDB.put(q.row); // sempre guarda uma cópia aqui
-      if(q.op === 'delete') await local();
-      if(!bancoOnlineOk && Date.now() < bancoOnlineRetry) return local();
+      if(q.op!=='select')return {data:null,error:{message:'Homologação: banco original somente leitura'}};
+      if(!knToken)return {data:null,error:{message:'Aguardando autorização Google'}};
       try{
-        const r = await remoto();
-        if(r && r.error){ avisoBancoLocal(bancoErroMsg(r.error)); return local(); }
-        if(!bancoOnlineOk){ bancoOnlineOk = true; const el = document.getElementById('avisoBancoLocal'); if(el) el.remove(); }
-        // guarda o que veio do banco online pra usar se ele cair
-        if(q.op === 'select' && r && r.data){
-          const rows = Array.isArray(r.data) ? r.data : [r.data];
-          rows.forEach(row => { const k = row.chave || q.eq; if(k && row.conteudo !== undefined) LocalDB.put(Object.assign({ chave:k }, row)); });
-          if(q.single && !r.data){ const l = await local(); if(l.data) return l; }
-        }
-        return r;
-      }catch(e){ avisoBancoLocal(bancoErroMsg(e)); return local(); }
+        const snap=await knSheetsSnapshot();
+        const rows=keys.filter(k=>KN_READ_KEYS.has(k)).map(k=>snap.get(k)).filter(Boolean).map(({chave,filename,atualizado_em,conteudo})=>({chave,filename,atualizado_em,...(/conteudo|\*/.test(q.cols)?{conteudo}:{})}));
+        return {data:q.single?(rows[0]||null):rows,error:null};
+      }catch(e){avisoBancoLocal(bancoErroMsg(e));return {data:null,error:{message:bancoErroMsg(e)}};}
     }
     return api;
   }
-  const supabaseClient = {
-    from(t){ return t === SUPABASE_TABLE ? tabelaComReserva() : supabaseReal.from(t); },
-    storage: { from(b){
-      const real = supabaseReal.storage.from(b);
-      return {
-        download: async p => { if(!KN_LIVE) return {data:null,error:{message:"teste isolado"}}; try{ return await real.download(p); }catch(e){ return { data:null, error:e }; } },
-        remove: async p => ({data:null,error:{message:"Ambiente de teste: exclusão bloqueada"}})
-      };
-    } }
-  };
+  const supabaseClient={from(t){return tabelaComReserva();},storage:{from(){return {download:async()=>({data:null,error:{message:'Storage legado não habilitado na homologação'}}),remove:async()=>({data:null,error:{message:'Exclusão bloqueada'}})};}}};
+  function knConfigure(){
+    if(!KN_LIVE){
+      const client=(prompt('Informe o ID de cliente OAuth Web aprovado pela empresa (Google Cloud). Não informe senha, chave ou segredo.')||'').trim();
+      if(!/^[A-Za-z0-9._-]+\.apps\.googleusercontent\.com$/.test(client)){alert('ID de cliente OAuth inválido ou não informado. Modo demonstração mantido.');return;}
+      const input=(prompt('Cole o link da planilha Banco Painel Operacional ou seu ID.')||'').trim();
+      const sheet=input.match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)(?:\/|$)/)?.[1]||input;
+      if(!/^[A-Za-z0-9_-]{20,}$/.test(sheet)){alert('Link ou ID da planilha inválido.');return;}
+      try{sessionStorage.setItem('studio26-read-config-v1',JSON.stringify({client,sheet}));location.reload();}catch(_){alert('O navegador não permite configuração nesta sessão.');}
+      return;
+    }
+    if(knToken){if(!confirm('Desconectar e voltar aos dados demonstrativos?'))return;const token=knToken;knToken='';try{google.accounts.oauth2.revoke(token,()=>{});}catch(_){}sessionStorage.removeItem('studio26-read-config-v1');location.reload();return;}
+    if(!window.google?.accounts?.oauth2){alert('O serviço de autorização Google ainda não carregou. Confira a conexão.');return;}
+    const client=google.accounts.oauth2.initTokenClient({client_id:KN_CONFIG.client,scope:'https://www.googleapis.com/auth/spreadsheets.readonly',include_granted_scopes:false,callback:async res=>{
+      if(res.error||!res.access_token){knReadStatus('Autorização não concluída',false);return;}
+      const wanted='https://www.googleapis.com/auth/spreadsheets.readonly';
+      if(!(res.scope||'').split(/\s+/).includes(wanted)){knReadStatus('Permissão de leitura não concedida',false);return;}
+      knToken=res.access_token;knTokenExpiry=Date.now()+Number(res.expires_in||3600)*1000-10000;knSheetFetched=0;knSheetRows=new Map();
+      try{
+        await knSheetsSnapshot();await refreshData(true);await d1LoadQueryData();await loadD1Analise();
+        const {data}=await supabaseClient.from(SUPABASE_TABLE).select('conteudo').eq('chave','d1_query_ajuste').maybeSingle();
+        const n=Number(data?.conteudo||0);if(Number.isFinite(n)){d1Off=n;document.getElementById('d1QTz').value=String(n);renderD1Tab();d1UpdateQStatus();}
+        knIntelRenderIfVisible();
+      }catch(e){avisoBancoLocal(bancoErroMsg(e));}
+    },error_callback:()=>knReadStatus('Janela de autorização Google não concluída',false)});
+    client.requestAccessToken({prompt:'select_account'});
+  }
   const STORAGE_BUCKET = 'painel-arquivos';
   const BASE1_STORAGE_PATH = 'base1.xlsx';
 
@@ -4669,7 +4670,7 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
     return cands[0].rows;
   }
   async function d1SyncHcLink(manual){
-    if(!KN_LIVE || !d1HcLink || d1HcLinkBusy) return;
+    return; // Endpoints legados de headcount desativados na homologação; somente dados salvos na planilha autorizada.
     const st = document.getElementById('d1QHcLinkSt');
     d1HcLinkBusy = true; st.textContent = 'buscando GRUPOS pelo link…';
     try{
@@ -4694,7 +4695,7 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
     }finally{ d1HcLinkBusy = false; }
   }
   async function d1LoadHcLink(){
-    if(!KN_LIVE) return;
+    return; // Não acessar links legados automaticamente.
     try{
       const { data } = await supabaseClient.from(SUPABASE_TABLE).select('conteudo').eq('chave', D1_HC_LINK_KEY).maybeSingle();
       const link = (data && data.conteudo) ? data.conteudo : D1_HC_LINK_PADRAO;
@@ -4842,7 +4843,9 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
   let isRefreshing = false;
   async function refreshData(showSpinner){
     if(!KN_LIVE && !KN_TEST_ROWS.has("base1") && !KN_TEST_ROWS.has("base2")){if(base1Data&&base2Rows)compute();knRenderFiles();return;}
+    if(KN_LIVE&&!knToken){knReadStatus('HOMOLOGAÇÃO · autorize o Google para receber dados',false);return;}
     if(isRefreshing) return; // evita duas buscas ao mesmo tempo
+    if(KN_LIVE&&showSpinner)knSheetFetched=0;
     isRefreshing = true;
     const btn = document.getElementById('btnRefreshData');
     const icon = document.getElementById('refreshIcon');
@@ -4898,7 +4901,7 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
 
   // busca dados novos sozinho a cada 45s (sem precisar clicar em nada); usa o
   // spinner "silencioso" pra não ficar piscando o botão o tempo todo
-  setInterval(()=> {if(KN_LIVE) refreshData(false);}, 45000);
+  setInterval(()=> {if(KN_LIVE&&knToken) refreshData(false);}, 45000);
 
   // ---------- novo painel: fonte isolada de investigação, sem escrever no banco da operação ----------
   function knE(id){return document.getElementById(id)}
@@ -4909,7 +4912,7 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
       else{knE('knBase'+idx+'Name').textContent='Não carregada';knE('knBase'+idx+'Time').textContent='—';}
     }
     knE('knFileCount').textContent=count+' arquivo(s)';knE('knFilesMode').textContent=KN_LIVE?'OPERAÇÃO':'TESTE';
-    knE('knFilesNote').textContent=(latest?'Último envio: '+latest.toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})+'. ':'')+(KN_LIVE&&!bancoOnlineOk?'Banco indisponível; dados locais podem estar desatualizados. ':'')+'Horários de envio, não de abertura da página.';
+    knE('knFilesNote').textContent=(latest?'Último envio: '+latest.toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})+'. ':'')+(KN_LIVE&&!bancoOnlineOk?'Banco não atualizado; os últimos dados em memória podem estar desatualizados. ':'')+'Horários de envio, não de abertura da página.';
     const name=KN_FILE_META.base1?.filename||'';const cycle=name.match(/\b(CPM|CHP|AM|PM|SD)\b/i);knE('knCycleLabel').textContent='SRJ1 · '+(cycle?'Ciclo '+cycle[1].toUpperCase():'Ciclo não identificado')+(KN_LIVE?'':' · demonstração');
   }
   const KN_INTEL={records:new Map(),seen:new Set(),cycle:null,stamp:null,endpoint:null,source:'Nenhuma consulta',page:0,rows:[],busy:false};
@@ -5019,7 +5022,8 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
   // Navegação da prévia aprovada
   (()=>{const b=knE('toggleSidebar'),m=matchMedia('(max-width:1100px)');let user=null;const show=x=>{document.body.classList.toggle('nav-collapsed',x);b.setAttribute('aria-expanded',String(!x));b.querySelector('span').textContent=x?'Expandir menu':'Recolher menu';};show(m.matches);b.onclick=()=>{user=!document.body.classList.contains('nav-collapsed');show(user);};m.addEventListener('change',e=>{if(user===null)show(e.matches);});})();
   knE('knModeLabel').textContent=KN_LIVE?'TESTE · banco original (somente leitura)':'TESTE ISOLADO · sem acesso ao banco';knE('knModeBtn').textContent=KN_LIVE?'Voltar ao teste':'Conexão original';
-  knE('knModeBtn').textContent='Conexão pendente';knE('knModeBtn').onclick=()=>alert('Conexão corporativa ainda não habilitada nesta versão de aprovação.');
+  knReadStatus(KN_LIVE?'HOMOLOGAÇÃO · aguardando autorização Google':'TESTE ISOLADO · sem acesso ao banco',false);
+  knE('knModeBtn').onclick=knConfigure;
   function knDemoInit(){
     const now=new Date(), stamp=now.toISOString();const records=new Map(),statusMap=new Map(),baseIds=new Set();const origins=['Origem A','Origem B','Origem C','Origem D'];const rows=[];
     for(let i=1;i<=200;i++){const id='900000'+String(i).padStart(4,'0'),status=i<=12?'at_station|sorting':i<=38?'in_transit|on_way':'at_station|received';const rec={status,facility:origins[i%4],promiseEnd:new Date(now.getTime()+((i%3)-1)*864e5),rota:'R'+(1+i%12)};records.set(id,rec);statusMap.set(id,status);baseIds.add(id);if(i<=48)rows.push({id,loc:i<=12||i>38?'Na estação':'Caminho para a estação',rota:rec.rota,inboundDate:i>38?new Date(now.getTime()-i*60000):null,detalhe:i%5===0?'Volumoso':''});}
@@ -5054,7 +5058,7 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
     c.width=Math.round(W*scale);c.height=Math.round(H*scale);const x=c.getContext('2d');x.scale(scale,scale);x.fillStyle='#fff';x.fillRect(0,0,W,H);
     const text=(t,xx,y,size=20,weight=400,color='#18314b')=>{x.font=font(size,weight);x.fillStyle=color;x.fillText(String(t),xx,y);};const line=(xx,y,w)=>{x.fillStyle='#dce2e9';x.fillRect(xx,y,w,1);};
     x.fillStyle='#122c4b';x.fillRect(0,0,W,9);text('CONTROLE OPERACIONAL  /  SRJ1',margin,39,19,700,'#35516f');text(rcNames[item.type],margin,79,34,700,'#122c4b');text('Ciclo '+item.cycle+'  ·  '+rcFmt(item.total)+' pacote(s) no reporte  ·  Página '+item.part+' / '+item.parts,margin,110,20,600);text('Base de faltantes: '+(item.baseStamp?knDate(item.baseStamp):'sem horário')+'   |   Consulta: '+(item.stamp?knDate(item.stamp):'não validada'),margin,138,17,400,'#566579');
-    const warning=!KN_LIVE?'DEMONSTRAÇÃO / TESTE ISOLADO — NÃO UTILIZAR COMO REPORTE OFICIAL':(!bancoOnlineOk?'BANCO INDISPONÍVEL — DADOS PODEM ESTAR DESATUALIZADOS':!item.stamp?'SEM CONSULTA BIGQUERY VALIDADA — conferir antes de reportar':'DADOS RECEBIDOS DA FONTE · verifique a atualização');x.fillStyle='#f1f4f7';x.fillRect(margin,151,cw,31);text(warning,margin+10,172,15,700,'#4b5e74');
+    const warning=!KN_LIVE?'DEMONSTRAÇÃO / TESTE ISOLADO — NÃO UTILIZAR COMO REPORTE OFICIAL':(!bancoOnlineOk?'BANCO INDISPONÍVEL — DADOS PODEM ESTAR DESATUALIZADOS':!item.stamp?'SEM CONSULTA BIGQUERY VALIDADA — conferir antes de reportar':'HOMOLOGAÇÃO · DADOS DA FONTE · NÃO UTILIZAR COMO REPORTE OFICIAL');x.fillStyle='#f1f4f7';x.fillRect(margin,151,cw,31);text(warning,margin+10,172,15,700,'#4b5e74');
     const t=rcCounts(item.summary),metrics=[['Total D-1',t.total],['Analisados',t.analyzed],['Faltam analisar',t.missing],['Pendentes na base',t.pending],['A acompanhar',t.follow]],bw=(cw-24)/5;
     metrics.forEach(([l,v],i)=>{const xx=margin+i*(bw+6);x.fillStyle='#f0f3f7';x.fillRect(xx,192,bw,76);text(l,xx+9,215,16,600,'#52647b');text(rcFmt(v),xx+9,251,32,700);});text('Analisados = consulta atual validada · A acompanhar = pendentes + saídos sem confirmação.',margin,290,15,400,'#566579');
     if(exec){const a=item.summary,n=a.length,p=t.pending,k=a.filter(r=>r.confirmed).length,u=a.filter(r=>!r.active&&!r.confirmed).length,missing=t.missing,v=a.filter(r=>r.confirmed&&Number.isFinite(r.valor));const money=v.length?knMoney(v.reduce((a,r)=>a+r.valor,0)):'—';
@@ -5073,7 +5077,7 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
   function rcGallery(){const list=rcVisible(),pages=Math.max(1,Math.ceil(list.length/8));RC.page=Math.min(pages-1,Math.max(0,RC.page));const grid=rcE('rcGrid');grid.replaceChildren();for(const item of list.slice(RC.page*8,RC.page*8+8)){const card=document.createElement('article');card.className='rc-card';const lab=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.checked=RC.selected.has(item.id);check.setAttribute('aria-label','Selecionar '+rcNames[item.type]+' página '+item.part);check.onchange=()=>{if(check.checked){if(RC.selected.size>=12){check.checked=false;rcE('rcHint').textContent='Selecione até 12 imagens por envio.';return;}RC.selected.add(item.id);}else RC.selected.delete(item.id);rcPrepare();};lab.append(check,document.createTextNode(rcNames[item.type]+' · '+item.part+'/'+item.parts));card.append(lab);const btn=document.createElement('button');btn.className='rc-thumb';btn.title='Ampliar prévia';try{btn.append(rcCanvas(item,.25));}catch(e){btn.textContent=e.message;}btn.onclick=()=>rcPreview(item);card.append(btn);const cap=document.createElement('small');cap.textContent=item.type==='executive'?rcFmt(item.total)+' no escopo':rcFmt(item.rows.length)+' pacote(s) nesta imagem';card.append(cap);grid.append(card);}
     rcE('rcPage').textContent=(RC.page+1)+' / '+pages;rcE('rcPrev').disabled=RC.page===0;rcE('rcNext').disabled=RC.page>=pages-1;if(!RC.focus||!list.slice(RC.page*8,RC.page*8+8).some(i=>i.id===RC.focus))rcPreview(list[RC.page*8]||RC.items[0]);rcButtons();}
   function rcPreview(item){if(!item)return;RC.focus=item.id;const p=rcE('rcPreview');p.replaceChildren();try{const c=rcCanvas(item,2);c.setAttribute('aria-label',rcNames[item.type]+' página '+item.part);p.append(c);}catch(e){p.textContent=e.message;}rcE('rcPreviewTitle').textContent=rcNames[item.type]+' · '+item.part+'/'+item.parts;}
-  function rcMessage(){const names=rcE('rcRecipients').value.trim(),t=rcCounts(RC.items[0]?.summary||[]),stamp=RC.items[0]?.baseStamp;rcE('rcMessage').value=(!KN_LIVE?'[TESTE — NÃO ENVIAR COMO REPORTE OFICIAL]\n':'')+'*D-1 | Atualização operacional*\n'+(names?names+'\n':'')+'Ciclo: '+(RC.items[0]?.cycle||'—')+'\nTotal D-1: '+rcFmt(t.total)+'\nAnalisados: '+rcFmt(t.analyzed)+'\nFaltam analisar: '+rcFmt(t.missing)+'\nPendentes na base: '+rcFmt(t.pending)+'\nA acompanhar: '+rcFmt(t.follow)+'\n'+(stamp?'Base atualizada: '+knDate(stamp)+'\n':'')+'Segue reporte atualizado para acompanhamento.';}
+  function rcMessage(){const names=rcE('rcRecipients').value.trim(),t=rcCounts(RC.items[0]?.summary||[]),stamp=RC.items[0]?.baseStamp;rcE('rcMessage').value=('[TESTE — NÃO ENVIAR COMO REPORTE OFICIAL]\n')+'*D-1 | Atualização operacional*\n'+(names?names+'\n':'')+'Ciclo: '+(RC.items[0]?.cycle||'—')+'\nTotal D-1: '+rcFmt(t.total)+'\nAnalisados: '+rcFmt(t.analyzed)+'\nFaltam analisar: '+rcFmt(t.missing)+'\nPendentes na base: '+rcFmt(t.pending)+'\nA acompanhar: '+rcFmt(t.follow)+'\n'+(stamp?'Base atualizada: '+knDate(stamp)+'\n':'')+'Segue reporte atualizado para acompanhamento.';}
   function rcButtons(){rcE('rcSelected').textContent=RC.selected.size+' selecionada(s)';for(const id of ['rcDownload','rcShare','rcCopyImage'])rcE(id).disabled=!RC.ready||!RC.files.length;rcE('rcCopyImage').disabled=rcE('rcCopyImage').disabled||RC.files.length!==1;}
   function rcBlob(c){return new Promise((res,rej)=>c.toBlob(b=>b?res(b):rej(Error('PNG vazio')),'image/png'));}
   async function rcPrepare(){const rev=++RC.revision;RC.files=[];RC.ready=false;rcButtons();rcMessage();if(!RC.selected.size)return;rcE('rcHint').textContent='Preparando PNGs em alta resolução…';try{const files=[];for(const i of RC.items.filter(i=>RC.selected.has(i.id))){const b=await rcBlob(rcCanvas(i,2));if(rev!==RC.revision)return;files.push(new File([b],`D1_${i.type}_${i.part}-de-${i.parts}.png`,{type:'image/png'}));}if(rev!==RC.revision)return;RC.files=files;RC.ready=true;rcE('rcHint').textContent='Imagens prontas · 2400 px de largura.';}catch(e){if(rev===RC.revision)rcE('rcHint').textContent=e.message;}rcButtons();}
@@ -5087,7 +5091,7 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
   setInterval(()=>{if(rcE('rcDrawer').open)rcRefresh();},5000);
 
   // ---------- carregar dados salvos do banco de dados ao abrir o painel ----------
-  if(KN_LIVE) loadSavedData(); else knDemoInit();
+  if(!KN_LIVE)knDemoInit(); // Nenhum dado real antes da autorização explícita.
 </script>
 
 </body>
