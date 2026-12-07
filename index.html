@@ -1694,16 +1694,33 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
     return api;
   }
   const supabaseClient={from(t){return tabelaComReserva();},storage:{from(){return {download:async()=>({data:null,error:{message:'Storage legado não habilitado na homologação'}}),remove:async()=>({data:null,error:{message:'Exclusão bloqueada'}})};}}};
-  function knConfigure(){
-    if(!KN_LIVE){
-      const client=(prompt('Informe o ID de cliente OAuth Web aprovado pela empresa (Google Cloud). Não informe senha, chave ou segredo.')||'').trim();
-      if(!/^[A-Za-z0-9._-]+\.apps\.googleusercontent\.com$/.test(client)){alert('ID de cliente OAuth inválido ou não informado. Modo demonstração mantido.');return;}
-      const input=(prompt('Cole o link da planilha Banco Painel Operacional ou seu ID.')||'').trim();
-      const sheet=input.match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)(?:\/|$)/)?.[1]||input;
-      if(!/^[A-Za-z0-9_-]{20,}$/.test(sheet)){alert('Link ou ID da planilha inválido.');return;}
-      try{sessionStorage.setItem('studio26-read-config-v1',JSON.stringify({client,sheet}));location.reload();}catch(_){alert('O navegador não permite configuração nesta sessão.');}
-      return;
+  function knOpenSetup(){
+    let d=document.getElementById('studio26Setup');
+    if(!d){
+      d=document.createElement('dialog');
+      d.id='studio26Setup';
+      d.style.cssText='width:min(650px,94vw);max-height:90vh;box-sizing:border-box;padding:26px;border:1px solid #536b88;border-radius:14px;background:#142234;color:#f4f7fb;font:15px/1.5 system-ui;box-shadow:0 18px 70px #0009';
+      d.innerHTML='<form id="studio26SetupForm"><h2 style="margin:0 0 8px;font-size:22px">Conectar planilha</h2><p style="color:#d0dcea;margin:0 0 18px">Homologação · somente leitura. Nenhuma alteração será feita no banco original.</p><label for="studio26Client">ID do cliente OAuth (já preenchido)</label><input id="studio26Client" required autocomplete="off" spellcheck="false" style="width:100%;box-sizing:border-box;padding:11px;margin:6px 0 17px;border:1px solid #8094ad;border-radius:7px;background:white;color:#15243a;font:14px system-ui"><label for="studio26Sheet">Link ou ID da planilha Banco Painel Operacional</label><input id="studio26Sheet" required autocomplete="off" spellcheck="false" placeholder="Cole aqui o endereço da planilha" style="width:100%;box-sizing:border-box;padding:11px;margin:6px 0 8px;border:1px solid #8094ad;border-radius:7px;background:white;color:#15243a;font:14px system-ui"><p style="margin:3px 0 12px;color:#c0d2e7;font-size:13px">Preencha com calma. A configuração fica nesta aba do navegador. Não informe senhas nem chaves secretas.</p><p id="studio26SetupError" role="alert" style="color:#ffb7b1;min-height:20px;margin:8px 0"></p><div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap"><button type="button" id="studio26SetupCancel" class="export-btn">Cancelar</button><button type="submit" style="background:#1767bd;color:white;padding:10px 18px;border:0;border-radius:7px;font-weight:700;cursor:pointer">Salvar configuração</button></div></form>';
+      document.body.appendChild(d);
+      const clientInput=d.querySelector('#studio26Client'),sheetInput=d.querySelector('#studio26Sheet'),error=d.querySelector('#studio26SetupError');
+      clientInput.value='201392067560-p8cvnu5ktijb2ddnr49hl9niml14b60s.apps.googleusercontent.com';
+      d.querySelector('#studio26SetupCancel').onclick=()=>d.close();
+      d.querySelector('form').onsubmit=e=>{
+        e.preventDefault();
+        const client=clientInput.value.trim().replace(/\s/g,'');
+        if(!/^[A-Za-z0-9._-]+\.apps\.googleusercontent\.com$/.test(client)){error.textContent='Confira o ID do cliente OAuth. Deve terminar em .apps.googleusercontent.com.';clientInput.focus();return;}
+        const input=sheetInput.value.trim();
+        const sheet=input.match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)(?:[/?#]|$)/)?.[1]||input;
+        if(!/^[A-Za-z0-9_-]{20,}$/.test(sheet)){error.textContent='Cole o endereço completo ou o ID da planilha.';sheetInput.focus();return;}
+        try{sessionStorage.setItem('studio26-read-config-v1',JSON.stringify({client,sheet}));location.reload();}catch(_){error.textContent='O navegador não permite salvar a configuração nesta sessão.';}
+      };
     }
+    d.querySelector('#studio26SetupError').textContent='';
+    if(!d.open)d.showModal();
+    d.querySelector('#studio26Sheet').focus();
+  }
+  function knConfigure(){
+    if(!KN_LIVE){knOpenSetup();return;}
     if(knToken){if(!confirm('Desconectar e voltar aos dados demonstrativos?'))return;const token=knToken;knToken='';try{google.accounts.oauth2.revoke(token,()=>{});}catch(_){}sessionStorage.removeItem('studio26-read-config-v1');location.reload();return;}
     if(!window.google?.accounts?.oauth2){alert('O serviço de autorização Google ainda não carregou. Confira a conexão.');return;}
     const client=google.accounts.oauth2.initTokenClient({client_id:KN_CONFIG.client,scope:'https://www.googleapis.com/auth/spreadsheets.readonly',include_granted_scopes:false,callback:async res=>{
