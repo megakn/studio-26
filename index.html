@@ -1044,7 +1044,7 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
       <span class="kn-name">Kuehne+Nagel</span>
       <span class="kn-tagline">Controle Operacional · SRJ1</span>
     </div>
-    <div class="kn-mode no-print"><small id="knModeLabel">TESTE ISOLADO · sem acesso ao banco</small><button class="export-btn" id="knModeBtn" type="button">Conexão original</button></div>
+    <div class="kn-mode no-print"><small id="knModeLabel">SEM DADOS · conecte a planilha</small><button class="export-btn" id="knModeBtn" type="button">Conectar planilha</button><button class="export-btn" id="knChangeSheet" type="button" style="display:none" title="Alterar a configuração deste navegador">Configurar</button></div>
   </div>
 
   <section class="file-toolbar" id="uploadRow"><div class="file-toolbar-top"><span class="file-section-label">IMPORTAR</span><div class="file-buttons">
@@ -1557,8 +1557,13 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
 
 <script>
   // Homologação: somente a sessão autorizada lê o Google Sheets.
+  // Persist only non-secret configuration on this browser. Tokens remain in memory.
+  const KN_CFG_KEY='studio26-read-config-v1',KN_RES_KEY='studio26-result-sheet-v1';
+  function knCfgGet(k){let v=null;try{v=localStorage.getItem(k);}catch(_){}if(!v){try{v=sessionStorage.getItem(k);if(v)try{localStorage.setItem(k,v);}catch(_){}}catch(_){}}return v;}
+  function knCfgSave(k,v){localStorage.setItem(k,v);try{sessionStorage.removeItem(k);}catch(_){}}
+  function knCfgRemove(k){try{localStorage.removeItem(k);}catch(_){}try{sessionStorage.removeItem(k);}catch(_){}}
   let KN_CONFIG = null;
-  try{const v=JSON.parse(sessionStorage.getItem('studio26-read-config-v1')||'null');if(v&&/^[A-Za-z0-9_-]{20,}$/.test(v.sheet)&&/^[A-Za-z0-9._-]+\.apps\.googleusercontent\.com$/.test(v.client))KN_CONFIG=v;}catch(_){}
+  try{const v=JSON.parse(knCfgGet(KN_CFG_KEY)||'null');if(v&&/^[A-Za-z0-9_-]{20,}$/.test(v.sheet)&&/^[A-Za-z0-9._-]+\.apps\.googleusercontent\.com$/.test(v.client))KN_CONFIG=v;}catch(_){}
   const KN_LIVE = !!KN_CONFIG;
   let knToken='',knTokenExpiry=0,knSheetRows=new Map(),knSheetFetched=0,knSheetPending=null;
   const KN_READ_KEYS=new Set(['base1','base2','totalGeralManual','d1_analise','d1_bipagens','d1_headcount','d1_query_ajuste']);
@@ -1599,7 +1604,7 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
     bancoOnlineOk=!!ok;
     const el=document.getElementById('knModeLabel'),btn=document.getElementById('knModeBtn');
     if(el)el.textContent=message;
-    if(btn)btn.textContent=knToken?'Desconectar':KN_LIVE?'Autorizar Google':'Conectar planilha';
+    if(btn)btn.textContent=knToken?'Desconectar':KN_LIVE?'Autorizar Google':'Conectar planilha';const change=document.getElementById('knChangeSheet');if(change)change.style.display=KN_LIVE?'':'none';
   }
   function avisoBancoLocal(motivo){
     knReadStatus('HOMOLOGAÇÃO · '+motivo,false);
@@ -1700,10 +1705,10 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
       d=document.createElement('dialog');
       d.id='studio26Setup';
       d.style.cssText='width:min(650px,94vw);max-height:90vh;box-sizing:border-box;padding:26px;border:1px solid #536b88;border-radius:14px;background:#142234;color:#f4f7fb;font:15px/1.5 system-ui;box-shadow:0 18px 70px #0009';
-      d.innerHTML='<form id="studio26SetupForm"><h2 style="margin:0 0 8px;font-size:22px">Conectar planilha</h2><p style="color:#d0dcea;margin:0 0 18px">Homologação · somente leitura. Nenhuma alteração será feita no banco original.</p><label for="studio26Client">ID do cliente OAuth (já preenchido)</label><input id="studio26Client" required autocomplete="off" spellcheck="false" style="width:100%;box-sizing:border-box;padding:11px;margin:6px 0 17px;border:1px solid #8094ad;border-radius:7px;background:white;color:#15243a;font:14px system-ui"><label for="studio26Sheet">Link ou ID da planilha Banco Painel Operacional</label><input id="studio26Sheet" required autocomplete="off" spellcheck="false" placeholder="Cole aqui o endereço da planilha" style="width:100%;box-sizing:border-box;padding:11px;margin:6px 0 8px;border:1px solid #8094ad;border-radius:7px;background:white;color:#15243a;font:14px system-ui"><p style="margin:3px 0 12px;color:#c0d2e7;font-size:13px">Preencha com calma. A configuração fica nesta aba do navegador. Não informe senhas nem chaves secretas.</p><p id="studio26SetupError" role="alert" style="color:#ffb7b1;min-height:20px;margin:8px 0"></p><div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap"><button type="button" id="studio26SetupCancel" class="export-btn">Cancelar</button><button type="submit" style="background:#1767bd;color:white;padding:10px 18px;border:0;border-radius:7px;font-weight:700;cursor:pointer">Salvar configuração</button></div></form>';
+      d.innerHTML='<form id="studio26SetupForm"><h2 style="margin:0 0 8px;font-size:22px">Conectar planilha</h2><p style="color:#d0dcea;margin:0 0 18px">Homologação · somente leitura. Nenhuma alteração será feita no banco original.</p><label for="studio26Client">ID do cliente OAuth (já preenchido)</label><input id="studio26Client" required autocomplete="off" spellcheck="false" style="width:100%;box-sizing:border-box;padding:11px;margin:6px 0 17px;border:1px solid #8094ad;border-radius:7px;background:white;color:#15243a;font:14px system-ui"><label for="studio26Sheet">Link ou ID da planilha Banco Painel Operacional</label><input id="studio26Sheet" required autocomplete="off" spellcheck="false" placeholder="Cole aqui o endereço da planilha" style="width:100%;box-sizing:border-box;padding:11px;margin:6px 0 8px;border:1px solid #8094ad;border-radius:7px;background:white;color:#15243a;font:14px system-ui"><p style="margin:3px 0 12px;color:#c0d2e7;font-size:13px">O ID será lembrado neste navegador. A autorização Google será solicitada novamente ao abrir ou recarregar. Não informe senhas nem chaves secretas. Use somente um computador autorizado.</p><p id="studio26SetupError" role="alert" style="color:#ffb7b1;min-height:20px;margin:8px 0"></p><div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap"><button type="button" id="studio26SetupCancel" class="export-btn">Cancelar</button><button type="submit" style="background:#1767bd;color:white;padding:10px 18px;border:0;border-radius:7px;font-weight:700;cursor:pointer">Salvar configuração</button></div></form>';
       document.body.appendChild(d);
       const clientInput=d.querySelector('#studio26Client'),sheetInput=d.querySelector('#studio26Sheet'),error=d.querySelector('#studio26SetupError');
-      clientInput.value='201392067560-p8cvnu5ktijb2ddnr49hl9niml14b60s.apps.googleusercontent.com';
+      clientInput.value=KN_CONFIG?.client||'201392067560-p8cvnu5ktijb2ddnr49hl9niml14b60s.apps.googleusercontent.com';sheetInput.value=KN_CONFIG?.sheet||'';
       d.querySelector('#studio26SetupCancel').onclick=()=>d.close();
       d.querySelector('form').onsubmit=e=>{
         e.preventDefault();
@@ -1712,7 +1717,7 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
         const input=sheetInput.value.trim();
         const sheet=input.match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)(?:[/?#]|$)/)?.[1]||input;
         if(!/^[A-Za-z0-9_-]{20,}$/.test(sheet)){error.textContent='Cole o endereço completo ou o ID da planilha.';sheetInput.focus();return;}
-        try{sessionStorage.setItem('studio26-read-config-v1',JSON.stringify({client,sheet}));location.reload();}catch(_){error.textContent='O navegador não permite salvar a configuração nesta sessão.';}
+        try{knCfgSave(KN_CFG_KEY,JSON.stringify({client,sheet}));if(KN_CONFIG&&KN_CONFIG.sheet!==sheet)knCfgRemove(KN_RES_KEY);location.reload();}catch(_){error.textContent='O navegador não permite lembrar a configuração. Verifique as permissões de armazenamento.';}
       };
     }
     d.querySelector('#studio26SetupError').textContent='';
@@ -1721,7 +1726,8 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
   }
   function knConfigure(){
     if(!KN_LIVE){knOpenSetup();return;}
-    if(knToken){if(!confirm('Desconectar e voltar aos dados demonstrativos?'))return;const token=knToken;knToken='';try{google.accounts.oauth2.revoke(token,()=>{});}catch(_){}sessionStorage.removeItem('studio26-read-config-v1');location.reload();return;}
+    if(knToken&&Date.now()>=knTokenExpiry)knToken='';
+    if(knToken){if(!confirm('Encerrar a autorização Google? Os dados serão retirados da tela; os endereços das planilhas serão lembrados.'))return;const token=knToken;knToken='';try{google.accounts.oauth2.revoke(token,()=>{});}catch(_){}location.reload();return;}
     if(!window.google?.accounts?.oauth2){alert('O serviço de autorização Google ainda não carregou. Confira a conexão.');return;}
     const client=google.accounts.oauth2.initTokenClient({client_id:KN_CONFIG.client,scope:'https://www.googleapis.com/auth/spreadsheets.readonly',include_granted_scopes:false,callback:async res=>{
       if(res.error||!res.access_token){knReadStatus('Autorização não concluída',false);return;}
@@ -1732,7 +1738,7 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
         await knSheetsSnapshot();await refreshData(true);await d1LoadQueryData();await loadD1Analise();
         const {data}=await supabaseClient.from(SUPABASE_TABLE).select('conteudo').eq('chave','d1_query_ajuste').maybeSingle();
         const n=Number(data?.conteudo||0);if(Number.isFinite(n)){d1Off=n;document.getElementById('d1QTz').value=String(n);renderD1Tab();d1UpdateQStatus();}
-        knIntelRenderIfVisible();
+        knIntelRenderIfVisible();await knIntelPull();
       }catch(e){avisoBancoLocal(bancoErroMsg(e));}
     },error_callback:()=>knReadStatus('Janela de autorização Google não concluída',false)});
     client.requestAccessToken({prompt:'select_account'});
@@ -4928,9 +4934,9 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
       const m=KN_FILE_META[key];if(m&&m.filename){count++;knE('knBase'+idx+'Name').textContent=m.filename;const t=new Date(m.atualizado_em);knE('knBase'+idx+'Time').textContent=isNaN(t)?'Horário indisponível':t.toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'});if(!isNaN(t)&&(!latest||t>latest))latest=t;}
       else{knE('knBase'+idx+'Name').textContent='Não carregada';knE('knBase'+idx+'Time').textContent='—';}
     }
-    knE('knFileCount').textContent=count+' arquivo(s)';knE('knFilesMode').textContent=KN_LIVE?'OPERAÇÃO':'TESTE';
+    knE('knFileCount').textContent=count+' arquivo(s)';knE('knFilesMode').textContent=KN_LIVE?'OPERAÇÃO':'SEM CONEXÃO';
     knE('knFilesNote').textContent=(latest?'Último envio: '+latest.toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})+'. ':'')+(KN_LIVE&&!bancoOnlineOk?'Banco não atualizado; os últimos dados em memória podem estar desatualizados. ':'')+'Horários de envio, não de abertura da página.';
-    const name=KN_FILE_META.base1?.filename||'';const cycle=name.match(/\b(CPM|CHP|AM|PM|SD)\b/i);knE('knCycleLabel').textContent='SRJ1 · '+(cycle?'Ciclo '+cycle[1].toUpperCase():'Ciclo não identificado')+(KN_LIVE?'':' · demonstração');
+    const name=KN_FILE_META.base1?.filename||'';const cycle=name.match(/\b(CPM|CHP|AM|PM|SD)\b/i);knE('knCycleLabel').textContent='SRJ1 · '+(cycle?'Ciclo '+cycle[1].toUpperCase():'Ciclo não identificado')+(KN_LIVE?'':' · sem conexão');
   }
   const KN_INTEL={records:new Map(),seen:new Set(),cycle:null,stamp:null,endpoint:null,source:'Nenhuma consulta',page:0,rows:[],busy:false};
   const knText=v=>v==null?'':String(v).trim();
@@ -5034,7 +5040,7 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
   knE('intelFile').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{let payload;if(/\.json$/i.test(file.name)){payload=JSON.parse(await file.text());}else{if(!window.XLSX)throw Error('Biblioteca XLSX indisponível. Use JSON.');const wb=XLSX.read(await file.arrayBuffer(),{type:'array',raw:true}),rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{raw:false,defval:''});if(!rows.length)throw Error('Arquivo vazio.');const stamp=rows[0].consultado_em,cycle=rows[0].ciclo_ref;if(rows.some(r=>r.consultado_em!==stamp||r.ciclo_ref!==cycle))throw Error('Arquivo deve conter uma única consulta e ciclo.');payload={consultado_em:stamp,ciclo_ref:cycle,rows};}const result=knIntelAccept(payload,'Importação local');knE('intelConnectStatus').textContent=result.accepted+' registros aceitos · '+result.ignored+' fora do escopo. BigQuery não conectado.';}catch(err){knE('intelConnectStatus').textContent='Importação rejeitada: '+err.message;}finally{e.target.value='';}};
   const KN_RESULT_FIELDS=['shipment_id','ciclo_ref','consultado_em','lote_id','rota','status_atual','status_atual_em','ultima_bipagem_em','groot_id','colaborador','setor_ultima_bipagem','status_ultima_bipagem','tipo_ultima_bipagem','localizacao_registrada','descricao_produto','valor_brl','local_sugerido','ultimo_inventario_em','inventario_groot_id','inventario_colaborador','regularizado_em','evidencia_regularizacao'];
   let knResultSheet='',knResultSignature='';
-  try{const v=sessionStorage.getItem('studio26-result-sheet-v1')||'';if(/^[A-Za-z0-9_-]{20,}$/.test(v)&&v!==KN_CONFIG?.sheet)knResultSheet=v;}catch(_){}
+  try{const v=knCfgGet(KN_RES_KEY)||'';if(/^[A-Za-z0-9_-]{20,}$/.test(v)&&v!==KN_CONFIG?.sheet)knResultSheet=v;}catch(_){}
   if(knResultSheet)knE('intelEndpoint').value=knResultSheet;
   function knResultGroups(matrix,cycle){
     const header=(matrix?.[0]||[]).map(knText);
@@ -5074,19 +5080,19 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
     const raw=knE('intelEndpoint').value.trim(),id=raw.match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)(?:[/?#]|$)/)?.[1]||raw;
     if(!/^[A-Za-z0-9_-]{20,}$/.test(id)||id===KN_CONFIG.sheet){knE('intelConnectStatus').textContent='Informe o ID de uma planilha de resultados separada da original.';return;}
     if(!confirm('Confirma que esta segunda planilha e sua conta estão autorizadas pela empresa para esta integração?'))return;
-    knResultSheet=id;knResultSignature='';try{sessionStorage.setItem('studio26-result-sheet-v1',id);}catch(_){}
+    knResultSheet=id;knResultSignature='';try{knCfgSave(KN_RES_KEY,id);}catch(_){knE('intelConnectStatus').textContent='Não foi possível lembrar a configuração; válida nesta sessão.';}
     knE('intelConnectStatus').textContent='Validando acesso à planilha de resultados…';await knIntelPull();
   };
-  knE('intelDisconnect').onclick=()=>{knResultSheet='';knResultSignature='';try{sessionStorage.removeItem('studio26-result-sheet-v1');}catch(_){}knE('intelEndpoint').value='';knE('intelConnectStatus').textContent='Conexão de resultados desativada. Dados já recebidos mantidos nesta sessão.';};
+  knE('intelDisconnect').onclick=()=>{knResultSheet='';knResultSignature='';knCfgRemove(KN_RES_KEY);knE('intelEndpoint').value='';knE('intelConnectStatus').textContent='Conexão de resultados desativada. Dados já recebidos mantidos nesta sessão.';};
   knE('intelQueue').onclick=()=>{const rows=knIntelRows().filter(r=>r.active&&r.unknown);if(!rows.length)return;knDownload('fila_d1_'+d1CicloAtual()+'.csv',knCsv([['shipment_id','ciclo_ref'],...rows.map(r=>[r.id,knIntelCycle()])]));};
   knE('intelReload').onclick=async()=>{await refreshData(true);await knIntelPull();knIntelRender();};
   setInterval(()=>{if(KN_LIVE&&knResultSheet)knIntelPull();},45000);
   setInterval(knIntelRenderIfVisible,45000);
   // Navegação da prévia aprovada
   (()=>{const b=knE('toggleSidebar'),m=matchMedia('(max-width:1100px)');let user=null;const show=x=>{document.body.classList.toggle('nav-collapsed',x);b.setAttribute('aria-expanded',String(!x));b.querySelector('span').textContent=x?'Expandir menu':'Recolher menu';};show(m.matches);b.onclick=()=>{user=!document.body.classList.contains('nav-collapsed');show(user);};m.addEventListener('change',e=>{if(user===null)show(e.matches);});})();
-  knE('knModeLabel').textContent=KN_LIVE?'TESTE · banco original (somente leitura)':'TESTE ISOLADO · sem acesso ao banco';knE('knModeBtn').textContent=KN_LIVE?'Voltar ao teste':'Conexão original';
-  knReadStatus(KN_LIVE?'HOMOLOGAÇÃO · aguardando autorização Google':'TESTE ISOLADO · sem acesso ao banco',false);
+  knReadStatus(KN_LIVE?'HOMOLOGAÇÃO · configuração salva · autorize o Google':'SEM DADOS · conecte a planilha',false);
   knE('knModeBtn').onclick=knConfigure;
+  knE('knChangeSheet').onclick=knOpenSetup;
   function knDemoInit(){
     const now=new Date(), stamp=now.toISOString();const records=new Map(),statusMap=new Map(),baseIds=new Set();const origins=['Origem A','Origem B','Origem C','Origem D'];const rows=[];
     for(let i=1;i<=200;i++){const id='900000'+String(i).padStart(4,'0'),status=i<=12?'at_station|sorting':i<=38?'in_transit|on_way':'at_station|received';const rec={status,facility:origins[i%4],promiseEnd:new Date(now.getTime()+((i%3)-1)*864e5),rota:'R'+(1+i%12)};records.set(id,rec);statusMap.set(id,status);baseIds.add(id);if(i<=48)rows.push({id,loc:i<=12||i>38?'Na estação':'Caminho para a estação',rota:rec.rota,inboundDate:i>38?new Date(now.getTime()-i*60000):null,detalhe:i%5===0?'Volumoso':''});}
@@ -5154,7 +5160,7 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
   setInterval(()=>{if(rcE('rcDrawer').open)rcRefresh();},5000);
 
   // ---------- carregar dados salvos do banco de dados ao abrir o painel ----------
-  if(!KN_LIVE)knDemoInit(); // Nenhum dado real antes da autorização explícita.
+  knRenderFiles(); // Never seed fictional packages automatically. No real data before authorization.
 </script>
 
 </body>
