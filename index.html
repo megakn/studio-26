@@ -1044,7 +1044,7 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
       <span class="kn-name">Kuehne+Nagel</span>
       <span class="kn-tagline">Controle Operacional · SRJ1</span>
     </div>
-    <div class="kn-mode no-print"><small id="knModeLabel">SEM DADOS · conecte a planilha</small><button class="export-btn" id="knModeBtn" type="button">Conectar planilha</button><button class="export-btn" id="knChangeSheet" type="button" style="display:none" title="Alterar a configuração deste navegador">Configurar</button></div>
+    <div class="kn-mode no-print"><small id="knModeLabel">SEM DADOS · conecte a planilha</small><button class="export-btn" id="knModeBtn" type="button">Autorizar Google</button><button class="export-btn" id="knChangeSheet" type="button" title="Configurar a planilha manualmente">Configurar</button><button class="export-btn" id="knCloudBtn" type="button" title="Salvar somente os IDs na área privada da sua conta Google">Sincronizar configuração</button></div>
   </div>
 
   <section class="file-toolbar" id="uploadRow"><div class="file-toolbar-top"><span class="file-section-label">IMPORTAR</span><div class="file-buttons">
@@ -1564,7 +1564,10 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
   function knCfgRemove(k){try{localStorage.removeItem(k);}catch(_){}try{sessionStorage.removeItem(k);}catch(_){}}
   let KN_CONFIG = null;
   try{const v=JSON.parse(knCfgGet(KN_CFG_KEY)||'null');if(v&&/^[A-Za-z0-9_-]{20,}$/.test(v.sheet)&&/^[A-Za-z0-9._-]+\.apps\.googleusercontent\.com$/.test(v.client))KN_CONFIG=v;}catch(_){}
-  const KN_LIVE = !!KN_CONFIG;
+  let KN_LIVE = !!KN_CONFIG;
+  const KN_DEFAULT_CLIENT='201392067560-p8cvnu5ktijb2ddnr49hl9niml14b60s.apps.googleusercontent.com';
+  const KN_SCOPE_SHEETS='https://www.googleapis.com/auth/spreadsheets.readonly',KN_SCOPE_CONFIG='https://www.googleapis.com/auth/drive.appdata';
+  const KN_CLOUD_FILE='studio26-config-v1.json';
   let knToken='',knTokenExpiry=0,knSheetRows=new Map(),knSheetFetched=0,knSheetPending=null;
   const KN_READ_KEYS=new Set(['base1','base2','totalGeralManual','d1_analise','d1_bipagens','d1_headcount','d1_query_ajuste']);
   const KN_TEST_ROWS = new Map();
@@ -1604,7 +1607,7 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
     bancoOnlineOk=!!ok;
     const el=document.getElementById('knModeLabel'),btn=document.getElementById('knModeBtn');
     if(el)el.textContent=message;
-    if(btn)btn.textContent=knToken?'Desconectar':KN_LIVE?'Autorizar Google':'Conectar planilha';const change=document.getElementById('knChangeSheet');if(change)change.style.display=KN_LIVE?'':'none';
+    if(btn)btn.textContent=knToken?'Desconectar':'Autorizar Google';const cloud=document.getElementById('knCloudBtn');if(cloud)cloud.textContent=KN_CONFIG?'Sincronizar configuração':'Recuperar configuração';
   }
   function avisoBancoLocal(motivo){
     knReadStatus('HOMOLOGAÇÃO · '+motivo,false);
@@ -1705,10 +1708,10 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
       d=document.createElement('dialog');
       d.id='studio26Setup';
       d.style.cssText='width:min(650px,94vw);max-height:90vh;box-sizing:border-box;padding:26px;border:1px solid #536b88;border-radius:14px;background:#142234;color:#f4f7fb;font:15px/1.5 system-ui;box-shadow:0 18px 70px #0009';
-      d.innerHTML='<form id="studio26SetupForm"><h2 style="margin:0 0 8px;font-size:22px">Conectar planilha</h2><p style="color:#d0dcea;margin:0 0 18px">Homologação · somente leitura. Nenhuma alteração será feita no banco original.</p><label for="studio26Client">ID do cliente OAuth (já preenchido)</label><input id="studio26Client" required autocomplete="off" spellcheck="false" style="width:100%;box-sizing:border-box;padding:11px;margin:6px 0 17px;border:1px solid #8094ad;border-radius:7px;background:white;color:#15243a;font:14px system-ui"><label for="studio26Sheet">Link ou ID da planilha Banco Painel Operacional</label><input id="studio26Sheet" required autocomplete="off" spellcheck="false" placeholder="Cole aqui o endereço da planilha" style="width:100%;box-sizing:border-box;padding:11px;margin:6px 0 8px;border:1px solid #8094ad;border-radius:7px;background:white;color:#15243a;font:14px system-ui"><p style="margin:3px 0 12px;color:#c0d2e7;font-size:13px">O ID será lembrado neste navegador. A autorização Google será solicitada novamente ao abrir ou recarregar. Não informe senhas nem chaves secretas. Use somente um computador autorizado.</p><p id="studio26SetupError" role="alert" style="color:#ffb7b1;min-height:20px;margin:8px 0"></p><div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap"><button type="button" id="studio26SetupCancel" class="export-btn">Cancelar</button><button type="submit" style="background:#1767bd;color:white;padding:10px 18px;border:0;border-radius:7px;font-weight:700;cursor:pointer">Salvar configuração</button></div></form>';
+      d.innerHTML='<form id="studio26SetupForm"><h2 style="margin:0 0 8px;font-size:22px">Conectar planilha</h2><p style="color:#d0dcea;margin:0 0 18px">Homologação · somente leitura. Nenhuma alteração será feita no banco original.</p><label for="studio26Client">ID do cliente OAuth (já preenchido)</label><input id="studio26Client" required autocomplete="off" spellcheck="false" style="width:100%;box-sizing:border-box;padding:11px;margin:6px 0 17px;border:1px solid #8094ad;border-radius:7px;background:white;color:#15243a;font:14px system-ui"><label for="studio26Sheet">Link ou ID da planilha Banco Painel Operacional</label><input id="studio26Sheet" required autocomplete="off" spellcheck="false" placeholder="Cole aqui o endereço da planilha" style="width:100%;box-sizing:border-box;padding:11px;margin:6px 0 8px;border:1px solid #8094ad;border-radius:7px;background:white;color:#15243a;font:14px system-ui"><p style="margin:3px 0 12px;color:#c0d2e7;font-size:13px">O ID será lembrado neste navegador. Para usá-lo em outros computadores, clique em Sincronizar configuração após conectar. Não informe senhas nem chaves secretas. Use somente computadores autorizados.</p><p id="studio26SetupError" role="alert" style="color:#ffb7b1;min-height:20px;margin:8px 0"></p><div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap"><button type="button" id="studio26SetupCancel" class="export-btn">Cancelar</button><button type="submit" style="background:#1767bd;color:white;padding:10px 18px;border:0;border-radius:7px;font-weight:700;cursor:pointer">Salvar configuração</button></div></form>';
       document.body.appendChild(d);
       const clientInput=d.querySelector('#studio26Client'),sheetInput=d.querySelector('#studio26Sheet'),error=d.querySelector('#studio26SetupError');
-      clientInput.value=KN_CONFIG?.client||'201392067560-p8cvnu5ktijb2ddnr49hl9niml14b60s.apps.googleusercontent.com';sheetInput.value=KN_CONFIG?.sheet||'';
+      clientInput.value=KN_CONFIG?.client||KN_DEFAULT_CLIENT;sheetInput.value=KN_CONFIG?.sheet||'';
       d.querySelector('#studio26SetupCancel').onclick=()=>d.close();
       d.querySelector('form').onsubmit=e=>{
         e.preventDefault();
@@ -1724,24 +1727,121 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
     if(!d.open)d.showModal();
     d.querySelector('#studio26Sheet').focus();
   }
-  function knConfigure(){
-    if(!KN_LIVE){knOpenSetup();return;}
-    if(knToken&&Date.now()>=knTokenExpiry)knToken='';
-    if(knToken){if(!confirm('Encerrar a autorização Google? Os dados serão retirados da tela; os endereços das planilhas serão lembrados.'))return;const token=knToken;knToken='';try{google.accounts.oauth2.revoke(token,()=>{});}catch(_){}location.reload();return;}
+  // AppDataFolder is private to the Google account and OAuth application.
+  // Only non-secret sheet identifiers are saved. The original sheet remains read-only.
+  function knCloudValidate(v){
+    const valid=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{20,}$/.test(x);
+    if(!v||v.version!==1||!valid(v.sheet)||(v.resultSheet!==''&&(!valid(v.resultSheet)||v.resultSheet===v.sheet)))throw Error('Configuração privada inválida');
+    return {version:1,sheet:v.sheet,resultSheet:v.resultSheet};
+  }
+  async function knDriveCall(token,path,options={}){
+    const response=await fetch('https://www.googleapis.com'+path,{...options,headers:{Authorization:'Bearer '+token,Accept:'application/json',...(options.headers||{})},cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});
+    if(!response.ok)throw Error('Google Drive: HTTP '+response.status+' · confira a API Drive e a permissão drive.appdata');
+    return response.json();
+  }
+  async function knCloudFind(token){
+    const q=new URLSearchParams({spaces:'appDataFolder',q:"name = '"+KN_CLOUD_FILE+"'",fields:'nextPageToken,files(id,name)',pageSize:'100'});
+    const res=await knDriveCall(token,'/drive/v3/files?'+q.toString());
+    if(res.nextPageToken||(res.files||[]).length>1)throw Error('Configurações duplicadas; nenhuma alteração realizada');
+    return res.files?.[0]?.id||'';
+  }
+  async function knCloudRead(token,id){
+    return knCloudValidate(await knDriveCall(token,'/drive/v3/files/'+encodeURIComponent(id)+'?alt=media'));
+  }
+  async function knCloudWrite(token,id,value){
+    const config=knCloudValidate(value);
+    if(id){
+      return knDriveCall(token,'/upload/drive/v3/files/'+encodeURIComponent(id)+'?uploadType=media&fields=id',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(config)});
+    }
+    const boundary='studio26_'+crypto.randomUUID().replace(/-/g,'');
+    const body='--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify({name:KN_CLOUD_FILE,parents:['appDataFolder'],mimeType:'application/json'})+'\r\n--'+boundary+'\r\nContent-Type: application/json\r\n\r\n'+JSON.stringify(config)+'\r\n--'+boundary+'--\r\n';
+    return knDriveCall(token,'/upload/drive/v3/files?uploadType=multipart&fields=id',{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},body});
+  }
+  async function knVerifySheetAccess(token,sheet,range){
+    const url='https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(sheet)+'/values/'+encodeURIComponent(range);
+    const resp=await fetch(url,{headers:{Authorization:'Bearer '+token,Accept:'application/json'},cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});
+    if(!resp.ok)throw Error('A conta selecionada não conseguiu acessar a planilha configurada (HTTP '+resp.status+')');
+    return resp.json();
+  }
+  async function knCloudVerify(token,config){
+    const meta=await knVerifySheetAccess(token,config.sheet,'dados!A2:D');
+    const keys=new Set((meta.values||[]).map(r=>String(r[0])));
+    if(!keys.has('base1')||!keys.has('base2'))throw Error('A planilha original não contém as duas bases esperadas');
+    if(config.resultSheet){
+      const x=await knVerifySheetAccess(token,config.resultSheet,'resultados_d1!A1:V1');
+      if(KN_RESULT_FIELDS.some(f=>!(x.values?.[0]||[]).includes(f)))throw Error('Cabeçalho da planilha de resultados incompatível');
+    }
+  }
+  function knCloudApply(config,clientId){
+    KN_CONFIG={client:clientId,sheet:config.sheet};KN_LIVE=true;
+    knResultSheet=config.resultSheet;knResultSignature='';
+    knE('intelEndpoint').value=knResultSheet;
+    try{knCfgSave(KN_CFG_KEY,JSON.stringify(KN_CONFIG));if(knResultSheet)knCfgSave(KN_RES_KEY,knResultSheet);else knCfgRemove(KN_RES_KEY);}catch(_){}
+  }
+  let knAuthBusy=false;
+  function knAuthorize(cloud,save){
+    if(knAuthBusy)return;
     if(!window.google?.accounts?.oauth2){alert('O serviço de autorização Google ainda não carregou. Confira a conexão.');return;}
-    const client=google.accounts.oauth2.initTokenClient({client_id:KN_CONFIG.client,scope:'https://www.googleapis.com/auth/spreadsheets.readonly',include_granted_scopes:false,callback:async res=>{
-      if(res.error||!res.access_token){knReadStatus('Autorização não concluída',false);return;}
-      const wanted='https://www.googleapis.com/auth/spreadsheets.readonly';
-      if(!(res.scope||'').split(/\s+/).includes(wanted)){knReadStatus('Permissão de leitura não concedida',false);return;}
-      knToken=res.access_token;knTokenExpiry=Date.now()+Number(res.expires_in||3600)*1000-10000;knSheetFetched=0;knSheetRows=new Map();
+    const clientId=KN_CONFIG?.client||KN_DEFAULT_CLIENT;
+    if(cloud&&save&&clientId!==KN_DEFAULT_CLIENT){alert('A sincronização usa o cliente OAuth original do Studio 26. Confira em Configurar.');return;}
+    knAuthBusy=true;
+    const client=google.accounts.oauth2.initTokenClient({client_id:clientId,scope:KN_SCOPE_SHEETS+(cloud?' '+KN_SCOPE_CONFIG:''),include_granted_scopes:false,callback:async res=>{
+      let cloudNote='';
       try{
+        if(res.error||!res.access_token)throw Error('Autorização não concluída');
+        const scopes=new Set((res.scope||'').split(/\s+/));
+        if(!scopes.has(KN_SCOPE_SHEETS))throw Error('Permissão de leitura não concedida');
+        if(cloud){
+          try{
+            if(!scopes.has(KN_SCOPE_CONFIG))throw Error('Permissão de configuração privada não concedida');
+            const file=await knCloudFind(res.access_token);
+            if(save&&KN_CONFIG){
+              const config=knCloudValidate({version:1,sheet:KN_CONFIG.sheet,resultSheet:knResultSheet||''});
+              await knCloudVerify(res.access_token,config);
+              const previous=file?await knCloudRead(res.access_token,file):null;
+              if(!previous||JSON.stringify(previous)!==JSON.stringify(config)){
+                if(!confirm('Salvar os endereços das planilhas na área privada desta conta Google? '+(previous?'Isso substituirá a configuração sincronizada anterior. ':'')+'Nenhum dado dos pacotes será gravado.'))throw Error('Sincronização cancelada');
+                const saved=await knCloudWrite(res.access_token,file,config);
+                if(!saved.id)throw Error('Gravação sem confirmação');
+                const checked=await knCloudRead(res.access_token,saved.id);
+                if(JSON.stringify(checked)!==JSON.stringify(config))throw Error('Falha na conferência da configuração');
+              }
+              cloudNote='Configuração sincronizada nesta conta Google.';
+            }else{
+              if(!file)throw Error('Nenhuma configuração sincronizada nesta conta. Use Configurar para o primeiro acesso.');
+              const config=await knCloudRead(res.access_token,file);
+              await knCloudVerify(res.access_token,config);
+              // Never mix data from two sources in an already-loaded page.
+              if(base1Data||base2Rows){
+                if(KN_CONFIG?.sheet!==config.sheet||knResultSheet!==config.resultSheet){
+                  knCloudApply(config,clientId);alert('Configuração recuperada. Autorize novamente após recarregar.');location.reload();return;
+                }
+              }
+              knCloudApply(config,clientId);
+              cloudNote='Configuração privada recuperada.';
+            }
+          }catch(err){
+            if(!KN_CONFIG||save){alert(err.message);if(!knToken)knReadStatus('SEM DADOS · '+err.message,false);return;}
+            cloudNote='Sincronização indisponível: '+err.message+' · usando configuração local.';
+          }
+        }
+        if(!KN_CONFIG){knOpenSetup();return;}
+        knToken=res.access_token;knTokenExpiry=Date.now()+Number(res.expires_in||3600)*1000-10000;knSheetFetched=0;knSheetRows=new Map();
         await knSheetsSnapshot();await refreshData(true);await d1LoadQueryData();await loadD1Analise();
         const {data}=await supabaseClient.from(SUPABASE_TABLE).select('conteudo').eq('chave','d1_query_ajuste').maybeSingle();
         const n=Number(data?.conteudo||0);if(Number.isFinite(n)){d1Off=n;document.getElementById('d1QTz').value=String(n);renderD1Tab();d1UpdateQStatus();}
         knIntelRenderIfVisible();await knIntelPull();
+        if(cloudNote)alert(cloudNote);
       }catch(e){avisoBancoLocal(bancoErroMsg(e));}
-    },error_callback:()=>knReadStatus('Janela de autorização Google não concluída',false)});
-    client.requestAccessToken({prompt:'select_account'});
+      finally{knAuthBusy=false;}
+    },error_callback:()=>{knAuthBusy=false;if(!knToken)knReadStatus('Janela de autorização Google não concluída',false);}});
+    try{client.requestAccessToken({prompt:'select_account'});}catch(e){knAuthBusy=false;alert(e.message);}
+  }
+  function knConfigure(){
+    if(knToken&&Date.now()>=knTokenExpiry)knToken='';
+    if(knToken){if(!confirm('Encerrar a autorização Google? Os dados serão retirados da tela; os endereços das planilhas serão lembrados.'))return;const token=knToken;knToken='';try{google.accounts.oauth2.revoke(token,()=>{});}catch(_){}location.reload();return;}
+    // A new browser recovers private settings after sign-in; a configured browser retains existing read-only flow.
+    knAuthorize(!KN_CONFIG,false);
   }
   const STORAGE_BUCKET = 'painel-arquivos';
   const BASE1_STORAGE_PATH = 'base1.xlsx';
@@ -5090,9 +5190,10 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
   setInterval(knIntelRenderIfVisible,45000);
   // Navegação da prévia aprovada
   (()=>{const b=knE('toggleSidebar'),m=matchMedia('(max-width:1100px)');let user=null;const show=x=>{document.body.classList.toggle('nav-collapsed',x);b.setAttribute('aria-expanded',String(!x));b.querySelector('span').textContent=x?'Expandir menu':'Recolher menu';};show(m.matches);b.onclick=()=>{user=!document.body.classList.contains('nav-collapsed');show(user);};m.addEventListener('change',e=>{if(user===null)show(e.matches);});})();
-  knReadStatus(KN_LIVE?'HOMOLOGAÇÃO · configuração salva · autorize o Google':'SEM DADOS · conecte a planilha',false);
+  knReadStatus(KN_LIVE?'HOMOLOGAÇÃO · configuração salva · autorize o Google':'SEM DADOS · autorize para recuperar a configuração privada',false);
   knE('knModeBtn').onclick=knConfigure;
   knE('knChangeSheet').onclick=knOpenSetup;
+  knE('knCloudBtn').onclick=()=>knAuthorize(true,!!KN_CONFIG);
   function knDemoInit(){
     const now=new Date(), stamp=now.toISOString();const records=new Map(),statusMap=new Map(),baseIds=new Set();const origins=['Origem A','Origem B','Origem C','Origem D'];const rows=[];
     for(let i=1;i<=200;i++){const id='900000'+String(i).padStart(4,'0'),status=i<=12?'at_station|sorting':i<=38?'in_transit|on_way':'at_station|received';const rec={status,facility:origins[i%4],promiseEnd:new Date(now.getTime()+((i%3)-1)*864e5),rota:'R'+(1+i%12)};records.set(id,rec);statusMap.set(id,status);baseIds.add(id);if(i<=48)rows.push({id,loc:i<=12||i>38?'Na estação':'Caminho para a estação',rota:rec.rota,inboundDate:i>38?new Date(now.getTime()-i*60000):null,detalhe:i%5===0?'Volumoso':''});}
