@@ -1531,7 +1531,7 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
    <button id="intelCsv" class="export-btn" type="button">↓ Exportar CSV completo</button>
    <button id="intelPng" class="export-btn" type="button">▧ Gerar reporte (PNG)</button><span id="intelExportHint" class="intel-status" aria-live="polite"></span>
   </div>
-  <details class="intel-config no-print"><summary>Integração corporativa · Google Sheets / BigQuery</summary><p>O painel lê a lista de IDs da análise existente. O BigQuery deverá consultar os IDs no ambiente autorizado e devolver resultados à planilha corporativa. A importação de teste aceita um arquivo JSON, CSV ou XLSX no formato definido. Para integração automática, configure uma API autenticada no mesmo domínio corporativo, com leitura de resultados; a publicação do banco e o envio de IDs serão validados separadamente.</p><div class="cfgrow"><input id="intelEndpoint" placeholder="/api/d1/resultados (rota corporativa autorizada)" aria-label="Caminho da API corporativa"><button id="intelConnect" class="export-btn" type="button">Validar e conectar</button><button id="intelDisconnect" class="export-btn" type="button">Desconectar</button></div><p id="intelConnectStatus" class="intel-flag">BigQuery não conectado. Nenhuma consulta corporativa foi executada.</p></details>
+  <details class="intel-config no-print"><summary>Integração corporativa · planilha de resultados D-1</summary><p>Conecte a segunda planilha autorizada, com a aba <b>resultados_d1</b>. Leitura a cada 45 segundos, sem alterar nenhuma planilha. A query e o envio automático da fila serão configurados no ambiente corporativo.</p><div class="cfgrow"><input id="intelEndpoint" placeholder="Link ou ID da planilha de resultados D-1" aria-label="Planilha de resultados D-1"><button id="intelConnect" class="export-btn" type="button">Conectar resultados</button><button id="intelDisconnect" class="export-btn" type="button">Desconectar resultados</button></div><p id="intelConnectStatus" class="intel-flag" aria-live="polite">Aguardando planilha corporativa. BigQuery ainda não conectado.</p><div class="cfgrow"><button id="intelQueue" class="export-btn" type="button">↓ Fila para consulta (CSV)</button><span id="intelQueueInfo" class="intel-status" aria-live="polite">Carregue as bases.</span></div><p>Exporte a fila para o primeiro teste. IDs desatualizados voltam à fila. O CSV não é enviado automaticamente ao BigQuery.</p></details>
   <div id="intelReport" class="intel-export">
    <div class="intel-header"><div><div class="intel-kicker">CONTROLE OPERACIONAL · SRJ1</div><h1>Análise Operacional D-1</h1><p id="intelSub">Última movimentação, status atual e rastreabilidade de pacotes</p></div><div><span class="intel-pill" id="intelMode">Ambiente de teste</span><p id="intelWhen" style="margin-top:6px">Sem consulta corporativa</p></div></div>
    <div class="intel-cards">
@@ -1620,9 +1620,9 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
     return rows;
   }
   const knMetaSignature=m=>JSON.stringify([...m.values()].map(v=>[v.chave,v.filename,v.atualizado_em,v.parts,v.row]));
-  async function knGoogleGet(path,params){
+  async function knGoogleGet(path,params,sheetId=KN_CONFIG.sheet){
     if(!knToken||Date.now()>=knTokenExpiry){knToken='';throw Error('Autorize a conta Google para continuar');}
-    const url=new URL('https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(KN_CONFIG.sheet)+path);
+    const url=new URL('https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(sheetId)+path);
     if(params)for(const [k,v] of params)url.searchParams.append(k,v);
     const response=await fetch(url.href,{method:'GET',headers:{Authorization:'Bearer '+knToken,Accept:'application/json'},cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});
     if(response.status===401){knToken='';throw Error('Sessão Google expirada; autorize novamente');}
@@ -4940,28 +4940,28 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
   function knIntelCycle(){return d1CicloAtual()+'|'+(KN_FILE_META.base1?.filename||'');}
   function knIntelResetCycle(){const c=knIntelCycle();if(KN_INTEL.cycle!==c){KN_INTEL.cycle=c;KN_INTEL.seen.clear();KN_INTEL.records.clear();KN_INTEL.stamp=null;KN_INTEL.source='Nenhuma consulta';KN_INTEL.page=0;}}
   function knIntelScope(){knIntelResetCycle();const active=new Set(base1Data&&base2Rows?d1Ids().map(String):[]);for(const id of active)KN_INTEL.seen.add(id);return active;}
-  function knIntelAccept(payload,source){
+  function knIntelAccept(payload,source,replay=false){
     if(!payload||!Array.isArray(payload.rows)||knTime(payload.consultado_em)===null)throw Error('Formato inválido: informe consultado_em ISO com fuso e rows.');
     if(knTime(payload.consultado_em)>Date.now()+300000)throw Error('Horário de consulta está no futuro. Confira o fuso.');
     if(payload.ciclo_ref!==knIntelCycle())throw Error('Ciclo divergente. Exporte a lista de IDs atual e confira ciclo_ref.');
-    const active=knIntelScope();if(KN_INTEL.stamp&&knTime(payload.consultado_em)<knTime(KN_INTEL.stamp))throw Error('Consulta anterior à última importação.');
+    const active=knIntelScope();if(!replay&&KN_INTEL.stamp&&knTime(payload.consultado_em)<knTime(KN_INTEL.stamp))throw Error('Consulta anterior à última importação.');
     const seen=KN_INTEL.seen, next=new Map(KN_INTEL.records);let accepted=0,ignored=0;
     for(const row of payload.rows){
       const id=knText(row.shipment_id);if(!id||!seen.has(id)){ignored++;continue;}
       const fields=['status_atual_em','ultima_bipagem_em','ultimo_inventario_em','regularizado_em'];for(const f of fields)if(knText(row[f])&&knTime(row[f])===null)throw Error('Data inválida em '+f+' (use ISO com segundos e fuso).');
       for(const f of fields)if(knTime(row[f])!==null&&knTime(row[f])>knTime(payload.consultado_em))throw Error('Evento posterior à consulta em '+f+'.');
-      const old=next.get(id)||{}, r={...old,shipment_id:id,consultado_em:payload.consultado_em};
+      const old=next.get(id)||{}, newer=knTime(old.consultado_em)===null||knTime(payload.consultado_em)>=knTime(old.consultado_em), r={...old,shipment_id:id,consultado_em:newer?payload.consultado_em:old.consultado_em};
       // newest event wins; equal timestamp with conflicting values is rejected instead of guessing
       const groups=[['status_atual_em',['status_atual','localizacao_registrada']],['ultima_bipagem_em',['groot_id','colaborador','setor_ultima_bipagem','status_ultima_bipagem','tipo_ultima_bipagem']],['ultimo_inventario_em',['inventario_groot_id','inventario_colaborador']],['regularizado_em',['evidencia_regularizacao']]];
       for(const [time,keys] of groups){const incoming=knTime(row[time]),prev=knTime(old[time]);if(incoming===null)continue;if(prev===null||incoming>prev){r[time]=knText(row[time]);for(const k of keys)r[k]=knText(row[k]);}else if(incoming===prev){for(const k of keys){const a=knText(old[k]),b=knText(row[k]);if(a&&b&&a!==b)throw Error('Eventos conflitantes no mesmo horário para '+id+' / '+k+'.');if(!a&&b)r[k]=b;}}}
-      if(knTime(row.status_atual_em)!==null&&knTime(row.status_atual_em)===knTime(r.status_atual_em)&&knText(row.status_atual))r.status_consultado_em=payload.consultado_em;
-      if(knTime(row.ultima_bipagem_em)!==null&&knTime(row.ultima_bipagem_em)===knTime(r.ultima_bipagem_em))r.bip_consultado_em=payload.consultado_em;
-      if(knTime(row.regularizado_em)!==null&&knTime(row.regularizado_em)===knTime(r.regularizado_em)&&knText(row.evidencia_regularizacao))r.regularizacao_consultado_em=payload.consultado_em;
-      if(row.valor_brl!==''&&row.valor_brl!=null){const v=Number(row.valor_brl);if(!Number.isFinite(v)||v<0)throw Error('Valor inválido para '+id);r.valor_brl=v;}
-      for(const k of ['descricao_produto','rota','local_sugerido'])if(knText(row[k]))r[k]=knText(row[k]);
+      if(knTime(row.status_atual_em)!==null&&knTime(row.status_atual_em)===knTime(r.status_atual_em)&&knText(row.status_atual))r.status_consultado_em=(knTime(r.status_consultado_em)??-Infinity)>knTime(payload.consultado_em)?r.status_consultado_em:payload.consultado_em;
+      if(knTime(row.ultima_bipagem_em)!==null&&knTime(row.ultima_bipagem_em)===knTime(r.ultima_bipagem_em))r.bip_consultado_em=(knTime(r.bip_consultado_em)??-Infinity)>knTime(payload.consultado_em)?r.bip_consultado_em:payload.consultado_em;
+      if(knTime(row.regularizado_em)!==null&&knTime(row.regularizado_em)===knTime(r.regularizado_em)&&knText(row.evidencia_regularizacao))r.regularizacao_consultado_em=(knTime(r.regularizacao_consultado_em)??-Infinity)>knTime(payload.consultado_em)?r.regularizacao_consultado_em:payload.consultado_em;
+      if(row.valor_brl!==''&&row.valor_brl!=null){const v=Number(row.valor_brl);if(!Number.isFinite(v)||v<0)throw Error('Valor inválido para '+id);if(newer||old.valor_brl==null)r.valor_brl=v;}
+      for(const k of ['descricao_produto','rota','local_sugerido'])if(knText(row[k])&&(newer||!knText(old[k])))r[k]=knText(row[k]);
       next.set(id,r);accepted++;
     }
-    KN_INTEL.records=next;KN_INTEL.stamp=payload.consultado_em;KN_INTEL.source=source;KN_INTEL.page=0;knIntelRender();return {accepted,ignored};
+    KN_INTEL.records=next;if(!KN_INTEL.stamp||knTime(payload.consultado_em)>=knTime(KN_INTEL.stamp)){KN_INTEL.stamp=payload.consultado_em;KN_INTEL.source=source;}KN_INTEL.page=0;knIntelRender();return {accepted,ignored};
   }
   function knLatestMovementType(r){
     if(knTime(r.ultima_bipagem_em)===null)return '';
@@ -4992,6 +4992,7 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
     knE('intelMoney').textContent=valued.length?knMoney(value):'—';knE('intelMoneyNote').textContent=valued.length?valued.length+' de '+confirmed+' com valor informado':'Sem valores confirmados';
     knE('intelBars').innerHTML=[['Pendentes na base',pend,'#C97D0C'],['Regularizados confirmados',confirmed,'#1E9E63'],['Saíram sem confirmação',removed,'#77869d']].map(([l,v,k])=>'<div class="intel-meter"><span>'+l+'</span><div class="intel-track"><i style="--k:'+k+';width:'+(n?v/n*100:0)+'%"></i></div><b>'+fmt(v)+'</b></div>').join('');
     knE('intelInsights').innerHTML=(!base1Data||!base2Rows?'Carregue as duas bases para iniciar.':n===0?'Nenhum D-1 na estação no escopo atual.':'<b>'+fmt(pend)+'</b> pacote(s) permanecem na lista atual. <b>'+fmt(unknown)+'</b> precisam de resultado atualizado. '+(removed?'<b>'+fmt(removed)+'</b> saíram da lista sem evidência suficiente. ':'')+(conflicts?'Há '+conflicts+' conflito(s) entre base e evidência; conferir antes de regularizar. ':'')+'Priorize as pendências com movimentação mais antiga e confirme o local no sistema.');
+    const queue=rows.filter(r=>r.active&&r.unknown),act=rows.filter(r=>r.active),qEl=knE('intelQueueInfo');if(qEl)qEl.textContent=fmt(act.length)+' pendentes · '+fmt(act.length-queue.length)+' analisados atualizados · '+fmt(queue.length)+' precisam de consulta';const qBtn=knE('intelQueue');if(qBtn)qBtn.disabled=!queue.length;
     knIntelTable();
   }
   function knIntelFiltered(){const q=knE('intelSearch').value.trim().toLowerCase(),f=knE('intelFilter').value;return KN_INTEL.rows.filter(r=>(f==='all'||(f==='pending'&&r.active)||(f==='confirmed'&&r.confirmed)||(f==='unknown'&&r.unknown)||(f==='removed'&&!r.active&&!r.confirmed))&&(!q||[r.id,r.rota,r.status,r.legacyStatus,r.nome,r.groot,r.setor,r.local,r.desc].join(' ').toLowerCase().includes(q)));}
@@ -5031,10 +5032,55 @@ html,body{background:#000!important}body{padding:16px 20px 28px}
   knE('intelSearch').oninput=knE('intelFilter').onchange=()=>{KN_INTEL.page=0;knIntelTable();};knE('intelPrev').onclick=()=>{KN_INTEL.page--;knIntelTable();};knE('intelNext').onclick=()=>{KN_INTEL.page++;knIntelTable();};
   knE('intelImport').onclick=()=>knE('intelFile').click();
   knE('intelFile').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{let payload;if(/\.json$/i.test(file.name)){payload=JSON.parse(await file.text());}else{if(!window.XLSX)throw Error('Biblioteca XLSX indisponível. Use JSON.');const wb=XLSX.read(await file.arrayBuffer(),{type:'array',raw:true}),rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{raw:false,defval:''});if(!rows.length)throw Error('Arquivo vazio.');const stamp=rows[0].consultado_em,cycle=rows[0].ciclo_ref;if(rows.some(r=>r.consultado_em!==stamp||r.ciclo_ref!==cycle))throw Error('Arquivo deve conter uma única consulta e ciclo.');payload={consultado_em:stamp,ciclo_ref:cycle,rows};}const result=knIntelAccept(payload,'Importação local');knE('intelConnectStatus').textContent=result.accepted+' registros aceitos · '+result.ignored+' fora do escopo. BigQuery não conectado.';}catch(err){knE('intelConnectStatus').textContent='Importação rejeitada: '+err.message;}finally{e.target.value='';}};
-  async function knIntelPull(){if(!KN_INTEL.endpoint||KN_INTEL.busy)return;KN_INTEL.busy=true;try{const resp=await fetch(KN_INTEL.endpoint,{credentials:'same-origin',cache:'no-store',redirect:'error',headers:{Accept:'application/json'}});if(!resp.ok)throw Error('HTTP '+resp.status);if(!/application\/json/i.test(resp.headers.get('content-type')||''))throw Error('Resposta não é JSON');const result=knIntelAccept(await resp.json(),'Planilha corporativa via API');knE('intelConnectStatus').textContent='Resultados recebidos: '+result.accepted+' · '+result.ignored+' ignorados. A origem BigQuery ainda deve ser validada.';return true;}catch(e){knE('intelConnectStatus').textContent='Falha de leitura: '+e.message+' · últimos dados preservados';return false;}finally{KN_INTEL.busy=false;}}
-  knE('intelConnect').onclick=async()=>{if(!KN_LIVE||location.protocol!=='https:'){knE('intelConnectStatus').textContent='Conexão desabilitada em teste/local. Requer hospedagem HTTPS corporativa autorizada.';return;}const raw=knE('intelEndpoint').value.trim();if(!/^\/api\/[a-zA-Z0-9/_-]+$/.test(raw)||raw.includes('//')){knE('intelConnectStatus').textContent='Informe uma rota /api/ no mesmo domínio corporativo.';return;}if(!confirm('Confirma que esta rota foi aprovada pela empresa e exige autenticação?'))return;KN_INTEL.endpoint=new URL(raw,location.origin).href;if(!await knIntelPull())KN_INTEL.endpoint=null;};
-  knE('intelDisconnect').onclick=()=>{KN_INTEL.endpoint=null;knE('intelConnectStatus').textContent='Conexão desativada. Resultados anteriores mantidos nesta sessão.';};
-  knE('intelReload').onclick=async()=>{await refreshData(true);await knIntelPull();knIntelRender();};setInterval(()=>{if(KN_LIVE&&KN_INTEL.endpoint)knIntelPull();},300000);
+  const KN_RESULT_FIELDS=['shipment_id','ciclo_ref','consultado_em','lote_id','rota','status_atual','status_atual_em','ultima_bipagem_em','groot_id','colaborador','setor_ultima_bipagem','status_ultima_bipagem','tipo_ultima_bipagem','localizacao_registrada','descricao_produto','valor_brl','local_sugerido','ultimo_inventario_em','inventario_groot_id','inventario_colaborador','regularizado_em','evidencia_regularizacao'];
+  let knResultSheet='',knResultSignature='';
+  try{const v=sessionStorage.getItem('studio26-result-sheet-v1')||'';if(/^[A-Za-z0-9_-]{20,}$/.test(v)&&v!==KN_CONFIG?.sheet)knResultSheet=v;}catch(_){}
+  if(knResultSheet)knE('intelEndpoint').value=knResultSheet;
+  function knResultGroups(matrix,cycle){
+    const header=(matrix?.[0]||[]).map(knText);
+    if(KN_RESULT_FIELDS.some(k=>!header.includes(k))||new Set(header.filter(Boolean)).size!==header.filter(Boolean).length)throw Error('Cabeçalho resultados_d1 incompatível com o modelo');
+    const groups=new Map();let skipped=0;
+    for(const v of (matrix||[]).slice(1)){
+      if(!v.some(x=>knText(x)))continue;
+      const row=Object.fromEntries(KN_RESULT_FIELDS.map(k=>[k,v[header.indexOf(k)]??'']));
+      if(knText(row.ciclo_ref)!==cycle){skipped++;continue;}
+      const id=knText(row.shipment_id),stamp=knText(row.consultado_em);
+      if(!id||knTime(stamp)===null)throw Error('Linha do ciclo sem ID ou consultado_em ISO com fuso');
+      if(typeof row.shipment_id==='number'&&!Number.isSafeInteger(row.shipment_id))throw Error('ID numérico impreciso; grave como texto');
+      if(!groups.has(stamp))groups.set(stamp,[]);
+      groups.get(stamp).push(row);
+    }
+    return {groups:[...groups.entries()].sort((a,b)=>knTime(a[0])-knTime(b[0])),skipped};
+  }
+  async function knIntelPull(){
+    if(!knResultSheet||KN_INTEL.busy||!KN_LIVE||!knToken||!base1Data||!base2Rows||!bancoOnlineOk)return false;
+    KN_INTEL.busy=true;const target=knResultSheet,cycle=knIntelCycle();
+    try{
+      const res=await knGoogleGet('/values/'+encodeURIComponent('resultados_d1!A:V'),[['valueRenderOption','UNFORMATTED_VALUE']],target);
+      if(target!==knResultSheet||cycle!==knIntelCycle())return false;
+      const matrix=res.values||[],parsed=knResultGroups(matrix,cycle),sig=JSON.stringify([cycle,matrix,[...knIntelScope()].sort()]);
+      if(sig!==knResultSignature){
+        let accepted=0,ignored=0;
+        for(const [stamp,rows] of parsed.groups){const result=knIntelAccept({ciclo_ref:cycle,consultado_em:stamp,rows},'Planilha de resultados D-1',true);accepted+=result.accepted;ignored+=result.ignored;}
+        knResultSignature=sig;
+        knE('intelConnectStatus').textContent='Planilha conectada · '+accepted+' registro(s) aplicados · '+(ignored+parsed.skipped)+' fora do escopo/ciclo · '+(parsed.groups.length?'resultados recebidos; validar origem da query':'aguardando resultados deste ciclo')+'.';
+      }
+      return true;
+    }catch(err){knResultSignature='';knE('intelConnectStatus').textContent='Falha na leitura da planilha de resultados: '+err.message+' · últimas informações preservadas; conferir antes do reporte.';return false;}
+    finally{KN_INTEL.busy=false;}
+  }
+  knE('intelConnect').onclick=async()=>{
+    if(!KN_LIVE||!knToken){knE('intelConnectStatus').textContent='Autorize primeiro o Google e carregue o banco original.';return;}
+    const raw=knE('intelEndpoint').value.trim(),id=raw.match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)(?:[/?#]|$)/)?.[1]||raw;
+    if(!/^[A-Za-z0-9_-]{20,}$/.test(id)||id===KN_CONFIG.sheet){knE('intelConnectStatus').textContent='Informe o ID de uma planilha de resultados separada da original.';return;}
+    if(!confirm('Confirma que esta segunda planilha e sua conta estão autorizadas pela empresa para esta integração?'))return;
+    knResultSheet=id;knResultSignature='';try{sessionStorage.setItem('studio26-result-sheet-v1',id);}catch(_){}
+    knE('intelConnectStatus').textContent='Validando acesso à planilha de resultados…';await knIntelPull();
+  };
+  knE('intelDisconnect').onclick=()=>{knResultSheet='';knResultSignature='';try{sessionStorage.removeItem('studio26-result-sheet-v1');}catch(_){}knE('intelEndpoint').value='';knE('intelConnectStatus').textContent='Conexão de resultados desativada. Dados já recebidos mantidos nesta sessão.';};
+  knE('intelQueue').onclick=()=>{const rows=knIntelRows().filter(r=>r.active&&r.unknown);if(!rows.length)return;knDownload('fila_d1_'+d1CicloAtual()+'.csv',knCsv([['shipment_id','ciclo_ref'],...rows.map(r=>[r.id,knIntelCycle()])]));};
+  knE('intelReload').onclick=async()=>{await refreshData(true);await knIntelPull();knIntelRender();};
+  setInterval(()=>{if(KN_LIVE&&knResultSheet)knIntelPull();},45000);
   setInterval(knIntelRenderIfVisible,45000);
   // Navegação da prévia aprovada
   (()=>{const b=knE('toggleSidebar'),m=matchMedia('(max-width:1100px)');let user=null;const show=x=>{document.body.classList.toggle('nav-collapsed',x);b.setAttribute('aria-expanded',String(!x));b.querySelector('span').textContent=x?'Expandir menu':'Recolher menu';};show(m.matches);b.onclick=()=>{user=!document.body.classList.contains('nav-collapsed');show(user);};m.addEventListener('change',e=>{if(user===null)show(e.matches);});})();
